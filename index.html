@@ -1,0 +1,723 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1020">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="F1 调校">
+  <link rel="icon" href="icons/icon-192.png">
+<title>蜻蜓 F1 MOBA · 加速调校</title>
+<style>
+  :root{
+    --bg:#0b1020; --panel:#141b30; --panel2:#1b2440; --line:#26314f;
+    --text:#e8edf7; --muted:#8fa0c0; --accent:#4da3ff; --accent2:#38d39f;
+    --warn:#ffb454; --err:#ff6b6b;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  body{margin:0;background:radial-gradient(900px 500px at 20% -10%,#182449,transparent),var(--bg);
+       color:var(--text);font:15px/1.55 "Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+       padding-bottom:env(safe-area-inset-bottom)}
+  header{display:flex;align-items:center;gap:12px;padding:14px 16px 10px;position:sticky;top:0;z-index:5;
+         background:rgba(11,16,32,.88);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+  .brand{font-size:16px;font-weight:650;letter-spacing:.2px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .brand span{display:block;font-size:11.5px;font-weight:400;color:var(--muted);letter-spacing:.06em}
+  .status{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--muted);white-space:nowrap}
+  .dot{width:9px;height:9px;border-radius:50%;background:#55607a;box-shadow:0 0 0 3px rgba(85,96,122,.15)}
+  .dot.on{background:var(--accent2);box-shadow:0 0 0 3px rgba(56,211,159,.18)}
+  .dot.err{background:var(--err);box-shadow:0 0 0 3px rgba(255,107,107,.18)}
+  main{padding:12px;display:grid;gap:12px;grid-template-columns:1fr;max-width:1200px;margin:0 auto}
+  @media (min-width:900px){
+    main{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);padding:16px}
+    .span2{grid-column:1 / -1}
+  }
+  .card{background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--line);
+        border-radius:16px;padding:14px 15px;box-shadow:0 10px 30px rgba(0,0,0,.22);min-width:0}
+  .card h2{font-size:11.5px;text-transform:uppercase;letter-spacing:.14em;color:var(--muted);
+           margin:0 0 12px;font-weight:600}
+  button{border:1px solid var(--line);background:#202b49;color:var(--text);border-radius:12px;
+         padding:13px 16px;font-size:14.5px;cursor:pointer;transition:.15s;font-family:inherit;
+         min-height:46px;font-weight:500}
+  button:active:not(:disabled){transform:scale(.985)}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  button.primary{background:linear-gradient(180deg,#2f7fe0,#2569c4);border-color:#3d8bea;font-weight:600}
+  button.ghost{background:transparent}
+  .row{display:flex;gap:9px;flex-wrap:wrap}
+  .row>*{flex:1 1 auto;min-width:0}
+  @media (max-width:560px){
+    .row.stack{flex-direction:column}
+    .row.stack>*{width:100%}
+  }
+  .hint{font-size:12px;color:var(--muted);line-height:1.65}
+  .ctl{margin:15px 0}
+  .ctl .top{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:6px}
+  .ctl label{font-size:14px;font-weight:600}
+  .ctl .sub{font-size:11.5px;color:var(--muted);font-weight:400;margin-top:2px}
+  .ctl .val{font-variant-numeric:tabular-nums;color:var(--accent);font-weight:650;font-size:14px;white-space:nowrap}
+  input[type=range]{width:100%;-webkit-appearance:none;height:34px;background:transparent;margin:0}
+  input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:4px;
+    background:linear-gradient(90deg,#2f7fe0,#38d39f)}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:24px;height:24px;margin-top:-9px;
+    border-radius:50%;background:#fff;border:4px solid #2f7fe0;box-shadow:0 2px 8px rgba(0,0,0,.4)}
+  .switch{display:flex;align-items:center;justify-content:space-between;gap:12px}
+  .switch input{width:52px;height:30px;-webkit-appearance:none;background:#2a3350;border-radius:20px;
+    position:relative;outline:none;cursor:pointer;transition:.2s;flex:0 0 auto}
+  .switch input:checked{background:var(--accent)}
+  .switch input:before{content:"";position:absolute;width:24px;height:24px;border-radius:50%;
+    background:#fff;top:3px;left:3px;transition:.2s}
+  .switch input:checked:before{left:25px}
+  canvas{width:100%;height:230px;display:block;border-radius:12px;background:#0d1428;border:1px solid var(--line);
+         touch-action:none}
+  @media (min-width:900px){canvas{height:280px}}
+  .legend{display:flex;gap:14px;font-size:11.5px;color:var(--muted);margin-top:9px;flex-wrap:wrap}
+  .legend b{color:var(--text);font-variant-numeric:tabular-nums}
+  .presets{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px}
+  .presets button{font-size:13px;padding:11px 8px;min-height:44px}
+  #log{background:#080d1c;border:1px solid var(--line);border-radius:10px;padding:10px 12px;
+       font:11.5px/1.6 Consolas,monospace;color:#9fd1b6;height:120px;overflow:auto;
+       white-space:pre-wrap;margin:0;word-break:break-word}
+  .pill{font-size:11.5px;padding:4px 10px;border-radius:20px;border:1px solid var(--line);color:var(--muted)}
+  .pill b{color:var(--text);font-variant-numeric:tabular-nums}
+  footer{padding:4px 16px 22px;color:var(--muted);font-size:11.5px;max-width:1200px;margin:0 auto}
+  a{color:var(--accent)}
+  .hidden{display:none !important}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">蜻蜓 F1 MOBA<span>指针加速调校 · 掉电保存</span></div>
+  <div class="status"><span id="dot" class="dot"></span><span id="statusText">未连接</span></div>
+</header>
+
+<main>
+  <section class="card span2" id="connectCard">
+    <h2>连接鼠标</h2>
+    <div class="row stack">
+      <button id="btnBLE" class="primary">📱 蓝牙连接</button>
+      <button id="btnHID" class="ghost">🔌 USB 连接</button>
+      <button id="btnDisconnect" class="ghost hidden">断开</button>
+    </div>
+    <div class="hint" id="connHint" style="margin-top:10px">
+      <b>手机</b>：鼠标用数据线插上供电 → 手机 Chrome 打开本页 → 点「蓝牙连接」，选名为 Lariska 的设备。<br>
+      <b>电脑</b>：插 USB 后可用「USB 连接」（免安装），或同样走蓝牙。
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>加速曲线</h2>
+    <canvas id="curve"></canvas>
+    <div class="legend">
+      <span>阈值 <b id="lgThr">—</b></span>
+      <span>峰值 <b id="lgMax">—</b></span>
+      <span id="lgHover">拖动曲线可查看实时倍率</span>
+    </div>
+    <div class="ctl" style="margin-top:14px">
+      <div class="switch">
+        <div>
+          <label for="enabled">启用指针加速</label>
+          <div class="sub">关闭后按原始 DPI 输出，参数仍保留在设备里</div>
+        </div>
+        <input type="checkbox" id="enabled" checked>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>参数</h2>
+
+    <div class="ctl">
+      <div class="top">
+        <div><label for="maxFactor">最高加速倍率</label><div class="sub">快速甩动时最大放大倍数</div></div>
+        <div class="val"><span id="maxFactorTxt">2.60</span>×</div>
+      </div>
+      <input type="range" id="maxFactor" min="1000" max="5000" step="50" value="2600">
+    </div>
+
+    <div class="ctl">
+      <div class="top">
+        <div><label for="minFactor">低速倍率</label><div class="sub">慢速微调时的倍率，1.00 表示不减速</div></div>
+        <div class="val"><span id="minFactorTxt">1.00</span>×</div>
+      </div>
+      <input type="range" id="minFactor" min="300" max="1500" step="10" value="1000">
+    </div>
+
+    <div class="ctl">
+      <div class="top">
+        <div><label for="speedThreshold">加速起点</label><div class="sub">超过这个速度开始加速（counts/秒）</div></div>
+        <div class="val"><span id="speedThresholdTxt">1200</span></div>
+      </div>
+      <input type="range" id="speedThreshold" min="200" max="6000" step="50" value="1200">
+    </div>
+
+    <div class="ctl">
+      <div class="top">
+        <div><label for="speedMax">满加速速度</label><div class="sub">达到这里吃满最高倍率</div></div>
+        <div class="val"><span id="speedMaxTxt">6000</span></div>
+      </div>
+      <input type="range" id="speedMax" min="1000" max="16000" step="100" value="6000">
+    </div>
+
+    <div class="ctl">
+      <div class="top">
+        <div><label for="exponent">曲线形状</label><div class="sub">1=线性 2=二次（更跟手）3~4=更激进</div></div>
+        <div class="val"><span id="exponentTxt">2</span></div>
+      </div>
+      <input type="range" id="exponent" min="1" max="4" step="1" value="2">
+    </div>
+
+    <div class="row" style="margin-top:18px">
+      <button id="btnApply" class="primary" disabled>应用并保存</button>
+      <button id="btnRead" class="ghost" disabled>读取</button>
+      <button id="btnDefaults" class="ghost" disabled>默认</button>
+    </div>
+
+    <div class="presets" style="margin-top:14px">
+      <button data-preset="balanced">均衡</button>
+      <button data-preset="gaming">竞技</button>
+      <button data-preset="precision">精准</button>
+      <button data-preset="off">关闭加速</button>
+    </div>
+
+    <div class="row" style="margin-top:12px">
+      <button id="btnExport" class="ghost">导出配置</button>
+      <button id="btnImport" class="ghost">导入配置</button>
+      <input type="file" id="fileImport" accept="application/json" class="hidden">
+    </div>
+  </section>
+
+  <section class="card span2">
+    <h2>日志 <span class="pill" id="fwInfo" style="float:right;text-transform:none">固件 —</span></h2>
+    <pre id="log"></pre>
+  </section>
+</main>
+
+<footer>
+  iPhone 的 Safari 不支持 Web Bluetooth，请用 Bluefy 之类支持 Web Bluetooth 的浏览器打开；
+  Android 请用 Chrome / Edge。电脑端「USB 连接」需要 Chrome / Edge。
+</footer>
+
+<script>
+(function () {
+  "use strict";
+
+  /* ---------- protocol constants ---------- */
+  var VID = 0x1D50, PID = 0x615E;
+  var HID_REPORT_ID = 4, HID_REPORT_LEN = 32;
+
+  var SVC_UUID = "4d54554e-0001-4d54-8000-00805f9b34fb";
+  var CH_PARAMS = "4d54554e-0002-4d54-8000-00805f9b34fb";
+  var CH_CMD    = "4d54554e-0003-4d54-8000-00805f9b34fb";
+  var CH_INFO   = "4d54554e-0004-4d54-8000-00805f9b34fb";
+  var BLE_CMD_SAVE = 1, BLE_CMD_RESET = 2;
+
+  var CMD_GET = 1, CMD_SET = 2, CMD_SAVE = 3, CMD_RESET = 4, CMD_INFO = 5;
+  var SCALE = 1000;
+
+  var el = function (id) { return document.getElementById(id); };
+  var logBox = el("log");
+  var params = defaultParams();
+  var transport = null;
+  var hoverCps = null;
+
+  function log(msg) {
+    var t = new Date().toTimeString().slice(0, 8);
+    logBox.textContent += "[" + t + "] " + msg + "\n";
+    logBox.scrollTop = logBox.scrollHeight;
+  }
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
+  function fmt(v) { return (v / 1000).toFixed(2); }
+  function defaultParams() {
+    return { enabled: true, exponent: 2, min_factor: 1000, max_factor: 2600,
+             speed_threshold: 1200, speed_max: 6000, dpi: 0 };
+  }
+
+  /* ---------- 16 byte wire format (shared by USB and BLE) ---------- */
+  function paramsToBytes(p) {
+    var b = new Uint8Array(16);
+    b[0] = p.enabled ? 1 : 0;
+    b[1] = p.exponent & 0xff;
+    b[2] = p.min_factor & 0xff; b[3] = (p.min_factor >> 8) & 0xff;
+    b[4] = p.max_factor & 0xff; b[5] = (p.max_factor >> 8) & 0xff;
+    b[6] = p.speed_threshold & 0xff; b[7] = (p.speed_threshold >>> 8) & 0xff;
+    b[8] = (p.speed_threshold >>> 16) & 0xff; b[9] = (p.speed_threshold >>> 24) & 0xff;
+    b[10] = p.speed_max & 0xff; b[11] = (p.speed_max >>> 8) & 0xff;
+    b[12] = (p.speed_max >>> 16) & 0xff; b[13] = (p.speed_max >>> 24) & 0xff;
+    b[14] = p.dpi & 0xff; b[15] = (p.dpi >> 8) & 0xff;
+    return b;
+  }
+  function bytesToParams(b) {
+    return {
+      enabled: b[0] !== 0,
+      exponent: b[1] || 1,
+      min_factor: b[2] | (b[3] << 8),
+      max_factor: b[4] | (b[5] << 8),
+      speed_threshold: (b[6] | (b[7] << 8) | (b[8] << 16) | (b[9] << 24)) >>> 0,
+      speed_max: (b[10] | (b[11] << 8) | (b[12] << 16) | (b[13] << 24)) >>> 0,
+      dpi: b[14] | (b[15] << 8)
+    };
+  }
+
+  /* ---------- transports ---------- */
+  function withTimeout(promise, ms, what) {
+    return Promise.race([
+      promise,
+      new Promise(function (_, reject) {
+        setTimeout(function () { reject(new Error(what + " 超时")); }, ms);
+      })
+    ]);
+  }
+
+  function makeBleTransport(server) {
+    var chars = {};
+    return {
+      kind: "蓝牙",
+      init: async function () {
+        var svc = await withTimeout(server.getPrimaryService(SVC_UUID), 8000, "查找服务");
+        chars.params = await withTimeout(svc.getCharacteristic(CH_PARAMS), 5000, "查找参数特征");
+        chars.cmd = await withTimeout(svc.getCharacteristic(CH_CMD), 5000, "查找命令特征");
+        chars.info = await withTimeout(svc.getCharacteristic(CH_INFO), 5000, "查找信息特征");
+      },
+      read: async function () {
+        var v = await withTimeout(chars.params.readValue(), 6000, "读取");
+        return bytesToParams(new Uint8Array(v.buffer, v.byteOffset, v.byteLength));
+      },
+      write: async function (p) {
+        await withTimeout(chars.params.writeValue(paramsToBytes(p)), 6000, "写入");
+      },
+      save: async function () {
+        await withTimeout(chars.cmd.writeValue(new Uint8Array([BLE_CMD_SAVE])), 6000, "保存");
+      },
+      reset: async function () {
+        await withTimeout(chars.cmd.writeValue(new Uint8Array([BLE_CMD_RESET])), 6000, "恢复默认");
+      },
+      info: async function () {
+        var v = await withTimeout(chars.info.readValue(), 6000, "读取信息");
+        var b = new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
+        return { fw: b[1] + "." + b[2], proto: b[0] };
+      }
+    };
+  }
+
+  function makeHidTransport(device) {
+    async function transact(cmd, payload) {
+      var buf = new Uint8Array(HID_REPORT_LEN);
+      buf[0] = cmd;
+      if (payload) buf.set(payload, 1);
+      await device.sendFeatureReport(HID_REPORT_ID, buf);
+      await sleep(60);
+      for (var i = 0; i < 4; i++) {
+        var view = await device.receiveFeatureReport(HID_REPORT_ID);
+        var arr = new Uint8Array(view.buffer, view.byteOffset, view.byteLength).slice(0);
+        if (arr.length === HID_REPORT_LEN + 1) arr = arr.slice(1);
+        if (arr.length >= 18 && arr[1] === cmd) return arr;
+        await sleep(45);
+      }
+      throw new Error("设备没有返回有效响应");
+    }
+    return {
+      kind: "USB",
+      init: async function () {},
+      read: async function () {
+        var r = await transact(CMD_GET);
+        if (r[0] !== 0) throw new Error("读取失败，状态 " + r[0]);
+        return bytesToParams(r.subarray(2, 18));
+      },
+      write: async function (p) {
+        var r = await transact(CMD_SET, paramsToBytes(p));
+        if (r[0] !== 0) throw new Error("写入失败，状态 " + r[0]);
+      },
+      save: async function () { await transact(CMD_SAVE); },
+      reset: async function () {
+        var r = await transact(CMD_RESET);
+        if (r[0] !== 0) throw new Error("恢复默认失败，状态 " + r[0]);
+      },
+      info: async function () {
+        var r = await transact(CMD_INFO);
+        return { fw: r[19] + "." + r[20], proto: r[18] };
+      }
+    };
+  }
+
+  /* ---------- connection ---------- */
+  function setConnected(on, text) {
+    el("dot").className = "dot" + (on === true ? " on" : (on === "err" ? " err" : ""));
+    el("statusText").textContent = text;
+    el("btnApply").disabled = !on;
+    el("btnRead").disabled = !on;
+    el("btnDefaults").disabled = !on;
+    el("btnDisconnect").classList.toggle("hidden", !on);
+    el("connectCard").classList.toggle("hidden", !!on);
+  }
+
+  async function attach(t) {
+    await t.init();
+    transport = t;
+    setConnected(true, "已连接 · " + t.kind);
+    try {
+      var info = await t.info();
+      el("fwInfo").textContent = "固件 " + info.fw + " · 协议 v" + info.proto;
+    } catch (e) {
+      el("fwInfo").textContent = "固件信息不可读";
+    }
+    await doRead();
+    log("已通过" + t.kind + "连接。");
+  }
+
+  async function connectBLE() {
+    if (!navigator.bluetooth) {
+      log("这个浏览器不支持 Web Bluetooth。Android 用 Chrome/Edge，iPhone 用 Bluefy。");
+      return;
+    }
+    try {
+      log("正在搜索蓝牙设备…");
+      var device;
+      try {
+        device = await navigator.bluetooth.requestDevice({
+          filters: [{ namePrefix: "Lariska" }],
+          optionalServices: [SVC_UUID]
+        });
+      } catch (e) {
+        if (e && e.name === "NotFoundError") throw e;
+        device = await navigator.bluetooth.requestDevice({
+          acceptAllDevices: true,
+          optionalServices: [SVC_UUID]
+        });
+      }
+      log("连接 GATT…");
+      var server = await withTimeout(device.gatt.connect(), 15000, "GATT 连接");
+      device.addEventListener("gattserverdisconnected", function () {
+        transport = null;
+        setConnected(false, "蓝牙已断开");
+        log("蓝牙连接已断开。");
+      });
+      await attach(makeBleTransport(server));
+    } catch (e) {
+      setConnected("err", "蓝牙连接失败");
+      log("蓝牙连接失败：" + (e && e.message ? e.message : e));
+    }
+  }
+
+  async function connectHID() {
+    if (!navigator.hid) {
+      log("这个浏览器不支持 WebHID（手机上不可用，请用蓝牙连接）。");
+      return;
+    }
+    try {
+      var list = await navigator.hid.requestDevice({
+        filters: [
+          { vendorId: VID, productId: PID, usagePage: 0xFF00, usage: 0x01 },
+          { vendorId: VID, productId: PID }
+        ]
+      });
+      if (!list || !list.length) { log("没有选择设备。"); return; }
+      var dev = list[0];
+      if (!dev.opened) await dev.open();
+      dev.addEventListener("disconnect", function () {
+        transport = null;
+        setConnected(false, "USB 已断开");
+        log("USB 连接已断开。");
+      });
+      await attach(makeHidTransport(dev));
+    } catch (e) {
+      setConnected("err", "USB 连接失败");
+      log("USB 连接失败：" + (e && e.message ? e.message : e));
+    }
+  }
+
+  async function disconnect() {
+    transport = null;
+    setConnected(false, "未连接");
+    log("已断开。");
+  }
+
+  /* ---------- read / apply ---------- */
+  async function doRead() {
+    if (!transport) return;
+    params = await transport.read();
+    syncInputs();
+    redraw();
+    log("读取：" + fmt(params.min_factor) + "× → " + fmt(params.max_factor) +
+        "×，起点 " + params.speed_threshold + "，满速 " + params.speed_max +
+        "，形状 " + params.exponent + (params.enabled ? "" : "（已关闭加速）"));
+  }
+
+  async function doApply() {
+    if (!transport) return;
+    collectInputs();
+    await transport.write(params);
+    await sleep(80);
+    await transport.save();
+    log("已应用并写入设备（掉电保存）。");
+    await sleep(150);
+    await doRead();
+  }
+
+  async function doDefaults() {
+    if (!transport) return;
+    await transport.reset();
+    await sleep(200);
+    await doRead();
+    log("已恢复默认参数。");
+  }
+
+  function guard(fn) {
+    return function () {
+      Promise.resolve().then(fn).catch(function (e) {
+        setConnected("err", "通信异常");
+        log(String(e && e.message ? e.message : e));
+      });
+    };
+  }
+
+  /* ---------- curve maths (mirrors the firmware) ---------- */
+  function powScaled(t, exp) {
+    t = clamp(t, 0, SCALE);
+    if (exp <= 1) return t;
+    var acc = t;
+    for (var i = 1; i < exp; i++) acc = acc * t / SCALE;
+    return acc;
+  }
+  function factorAt(cps, p) {
+    var fmin = clamp(p.min_factor, 100, 20000);
+    var fmax = clamp(p.max_factor, fmin, 20000);
+    var v1 = p.speed_threshold;
+    var v2 = p.speed_max > v1 ? p.speed_max : v1 + 1;
+    var e = p.exponent > 0 ? p.exponent : 1;
+    var base = fmin > SCALE ? fmin : SCALE;
+    if (cps <= v1) {
+      var t = v1 === 0 ? SCALE : cps * SCALE / v1;
+      return clamp(fmin + (base - fmin) * powScaled(t, e) / SCALE, fmin, base);
+    }
+    if (cps >= v2) return fmax;
+    var t2 = (cps - v1) * SCALE / (v2 - v1);
+    return clamp(base + (fmax - base) * powScaled(t2, e) / SCALE, base, fmax);
+  }
+
+  /* ---------- canvas ---------- */
+  var canvas = el("curve");
+  function redraw() {
+    var dpr = window.devicePixelRatio || 1;
+    var cssW = canvas.clientWidth || 360;
+    var cssH = canvas.clientHeight || 230;
+    if (canvas.width !== Math.round(cssW * dpr) || canvas.height !== Math.round(cssH * dpr)) {
+      canvas.width = Math.round(cssW * dpr);
+      canvas.height = Math.round(cssH * dpr);
+    }
+    var ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cssW, cssH);
+
+    var padL = 40, padR = 12, padT = 14, padB = 24;
+    var w = cssW - padL - padR, h = cssH - padT - padB;
+    var xMax = Math.max(2000, params.speed_max * 1.3);
+    var yMax = Math.max(1500, params.max_factor * 1.2);
+    var X = function (cps) { return padL + (cps / xMax) * w; };
+    var Y = function (f) { return padT + h - (f / yMax) * h; };
+
+    ctx.strokeStyle = "rgba(120,140,180,.16)";
+    ctx.lineWidth = 1;
+    ctx.font = "10px Consolas, monospace";
+    ctx.fillStyle = "#7f8fae";
+    for (var i = 0; i <= 4; i++) {
+      var fy = yMax * i / 4, y = Y(fy);
+      ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + w, y); ctx.stroke();
+      ctx.fillText((fy / 1000).toFixed(1) + "x", 4, y + 3);
+    }
+    for (var j = 0; j <= 4; j++) {
+      var fx = xMax * j / 4, x = X(fx);
+      ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + h); ctx.stroke();
+      ctx.fillText(Math.round(fx), x - 9, padT + h + 15);
+    }
+
+    ctx.strokeStyle = "rgba(255,180,84,.5)";
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath(); ctx.moveTo(padL, Y(1000)); ctx.lineTo(padL + w, Y(1000)); ctx.stroke();
+    ctx.setLineDash([]);
+
+    var grad = ctx.createLinearGradient(padL, 0, padL + w, 0);
+    grad.addColorStop(0, "#4da3ff");
+    grad.addColorStop(1, "#38d39f");
+    ctx.strokeStyle = params.enabled ? grad : "rgba(140,150,170,.5)";
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    var N = 200;
+    for (var k = 0; k <= N; k++) {
+      var cps = xMax * k / N;
+      var f = params.enabled ? factorAt(cps, params) : 1000;
+      var px = X(cps), py = Y(f);
+      if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+
+    if (hoverCps !== null) {
+      var hf = params.enabled ? factorAt(hoverCps, params) : 1000;
+      ctx.strokeStyle = "rgba(255,255,255,.25)";
+      ctx.beginPath(); ctx.moveTo(X(hoverCps), padT); ctx.lineTo(X(hoverCps), padT + h); ctx.stroke();
+      ctx.fillStyle = "#fff";
+      ctx.beginPath(); ctx.arc(X(hoverCps), Y(hf), 3.6, 0, Math.PI * 2); ctx.fill();
+    }
+
+    el("lgThr").textContent = params.enabled
+      ? fmt(factorAt(params.speed_threshold, params)) + "x @" + params.speed_threshold : "关闭";
+    el("lgMax").textContent = fmt(params.max_factor) + "x";
+  }
+
+  /* ---------- inputs ---------- */
+  function syncInputs() {
+    el("enabled").checked = params.enabled;
+    el("minFactor").value = params.min_factor;
+    el("maxFactor").value = params.max_factor;
+    el("speedThreshold").value = params.speed_threshold;
+    el("speedMax").value = params.speed_max;
+    el("exponent").value = params.exponent;
+    refreshLabels();
+  }
+  function collectInputs() {
+    params.enabled = el("enabled").checked;
+    params.min_factor = +el("minFactor").value;
+    params.max_factor = +el("maxFactor").value;
+    params.speed_threshold = +el("speedThreshold").value;
+    params.speed_max = +el("speedMax").value;
+    params.exponent = +el("exponent").value;
+    if (params.speed_max <= params.speed_threshold) {
+      params.speed_max = params.speed_threshold + 100;
+      el("speedMax").value = params.speed_max;
+    }
+    if (params.max_factor < params.min_factor) {
+      params.max_factor = params.min_factor;
+      el("maxFactor").value = params.max_factor;
+    }
+  }
+  function refreshLabels() {
+    el("maxFactorTxt").textContent = fmt(+el("maxFactor").value);
+    el("minFactorTxt").textContent = fmt(+el("minFactor").value);
+    el("speedThresholdTxt").textContent = el("speedThreshold").value;
+    el("speedMaxTxt").textContent = el("speedMax").value;
+    el("exponentTxt").textContent = el("exponent").value;
+  }
+  function onAnyInput() { collectInputs(); refreshLabels(); redraw(); }
+
+  ["minFactor", "maxFactor", "speedThreshold", "speedMax", "exponent", "enabled"].forEach(function (id) {
+    el(id).addEventListener("input", onAnyInput);
+    el(id).addEventListener("change", onAnyInput);
+  });
+
+  function pickCps(clientX) {
+    var rect = canvas.getBoundingClientRect();
+    var padL = 40, padR = 12;
+    var w = rect.width - padL - padR;
+    var rel = (clientX - rect.left - padL) / w;
+    if (rel < 0 || rel > 1) return null;
+    var xMax = Math.max(2000, params.speed_max * 1.3);
+    return Math.round(rel * xMax);
+  }
+  function showHover(clientX) {
+    var cps = pickCps(clientX);
+    if (cps === null) {
+      hoverCps = null;
+      el("lgHover").textContent = "拖动曲线可查看实时倍率";
+    } else {
+      hoverCps = cps;
+      var f = params.enabled ? factorAt(cps, params) : 1000;
+      el("lgHover").textContent = cps + " cps → " + fmt(f) + "x";
+    }
+    redraw();
+  }
+  canvas.addEventListener("pointermove", function (e) { showHover(e.clientX); });
+  canvas.addEventListener("pointerdown", function (e) { showHover(e.clientX); });
+  canvas.addEventListener("pointerleave", function () {
+    hoverCps = null;
+    el("lgHover").textContent = "拖动曲线可查看实时倍率";
+    redraw();
+  });
+
+  /* ---------- presets / import / export ---------- */
+  var PRESETS = {
+    balanced:  { enabled: true, min_factor: 1000, max_factor: 2600, speed_threshold: 1200, speed_max: 6000, exponent: 2 },
+    gaming:    { enabled: true, min_factor: 1000, max_factor: 3400, speed_threshold: 900,  speed_max: 5200, exponent: 2 },
+    precision: { enabled: true, min_factor: 700,  max_factor: 1600, speed_threshold: 2000, speed_max: 7000, exponent: 1 },
+    off:       { enabled: false, min_factor: 1000, max_factor: 2000, speed_threshold: 1200, speed_max: 6000, exponent: 2 }
+  };
+  Array.prototype.forEach.call(document.querySelectorAll("[data-preset]"), function (btn) {
+    btn.addEventListener("click", function () {
+      var p = PRESETS[btn.getAttribute("data-preset")];
+      if (!p) return;
+      params.enabled = p.enabled;
+      params.min_factor = p.min_factor;
+      params.max_factor = p.max_factor;
+      params.speed_threshold = p.speed_threshold;
+      params.speed_max = p.speed_max;
+      params.exponent = p.exponent;
+      syncInputs();
+      redraw();
+      log("已载入预设「" + btn.textContent + "」，点「应用并保存」写入鼠标。");
+    });
+  });
+
+  el("btnExport").addEventListener("click", function () {
+    collectInputs();
+    var blob = new Blob([JSON.stringify({ tool: "dragonfly-f1-tuner", version: 1, params: params }, null, 2)],
+                        { type: "application/json" });
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "dragonfly-f1-accel.json";
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 400);
+    log("配置已导出。");
+  });
+  el("btnImport").addEventListener("click", function () { el("fileImport").click(); });
+  el("fileImport").addEventListener("change", function (ev) {
+    var file = ev.target.files && ev.target.files[0];
+    if (!file) return;
+    var reader = new FileReader();
+    reader.onload = function () {
+      try {
+        var parsed = JSON.parse(String(reader.result));
+        var p = parsed && parsed.params ? parsed.params : parsed;
+        params.enabled = !!p.enabled;
+        params.min_factor = p.min_factor | 0;
+        params.max_factor = p.max_factor | 0;
+        params.speed_threshold = p.speed_threshold | 0;
+        params.speed_max = p.speed_max | 0;
+        params.exponent = p.exponent | 0;
+        syncInputs();
+        redraw();
+        log("配置已导入，点「应用并保存」写入鼠标。");
+      } catch (e) {
+        log("导入失败：" + e.message);
+      }
+    };
+    reader.readAsText(file);
+    ev.target.value = "";
+  });
+
+  /* ---------- wiring ---------- */
+  el("btnBLE").addEventListener("click", guard(connectBLE));
+  el("btnHID").addEventListener("click", guard(connectHID));
+  el("btnDisconnect").addEventListener("click", guard(disconnect));
+  el("btnRead").addEventListener("click", guard(doRead));
+  el("btnApply").addEventListener("click", guard(doApply));
+  el("btnDefaults").addEventListener("click", guard(doDefaults));
+  window.addEventListener("resize", redraw);
+
+  syncInputs();
+  redraw();
+  log("就绪。手机请走「蓝牙连接」，电脑可走「USB 连接」。");
+  if (!navigator.bluetooth) log("提示：此浏览器没有 Web Bluetooth，手机端请用 Chrome/Edge（iPhone 用 Bluefy）。");
+})();
+</script>
+
+<script>
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", function () {
+    navigator.serviceWorker.register("sw.js").catch(function () {});
+  });
+}
+</script>
+</body>
+</html>
