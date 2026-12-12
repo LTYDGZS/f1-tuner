@@ -111,6 +111,10 @@
       <button id="btnBLE" class="primary">📱 蓝牙连接</button>
       <button id="btnHID" class="ghost">🔌 USB 连接</button>
       <button id="btnDisconnect" class="ghost hidden">断开</button>
+      <button id="btnHIDAll" class="ghost">显示全部 HID</button>
+    </div>
+    <div class="hint" style="margin-bottom:10px;color:#ffb454">
+      ⚠️ 手机必须用 <b>Chrome</b> 打开（微信 / QQ / 小米浏览器等内置浏览器没有蓝牙权限，也装不了 App）。
     </div>
     <div class="hint" id="connHint" style="margin-top:10px">
       <b>手机</b>：鼠标用数据线插上供电 → 手机 Chrome 打开本页 → 点「蓝牙连接」，选名为 Lariska 的设备。<br>
@@ -396,19 +400,22 @@
     }
   }
 
-  async function connectHID() {
+  async function connectHID(showAll) {
     if (!navigator.hid) {
       log("这个浏览器不支持 WebHID（手机上不可用，请用蓝牙连接）。");
       return;
     }
     try {
-      var list = await navigator.hid.requestDevice({
-        filters: [
-          { vendorId: VID, productId: PID, usagePage: 0xFF00, usage: 0x01 },
-          { vendorId: VID, productId: PID }
-        ]
-      });
-      if (!list || !list.length) { log("没有选择设备。"); return; }
+      var options = showAll
+        ? { acceptAllDevices: true }
+        : { filters: [
+              { vendorId: VID, productId: PID, usagePage: 0xFF00, usage: 0x01 },
+              { vendorId: VID, productId: PID }
+            ] };
+      log(showAll ? "列出全部 HID 设备，请选 VID 1D50 / PID 615E 且带厂商集合的那个…"
+                  : "打开设备选择框…");
+      var list = await navigator.hid.requestDevice(options);
+      if (!list || !list.length) { log("没有选中设备。点「显示全部 HID」再试一次。"); return; }
       var dev = list[0];
       if (!dev.opened) await dev.open();
       dev.addEventListener("disconnect", function () {
@@ -704,7 +711,8 @@
 
   /* ---------- wiring ---------- */
   el("btnBLE").addEventListener("click", guard(connectBLE));
-  el("btnHID").addEventListener("click", guard(connectHID));
+  el("btnHID").addEventListener("click", guard(function () { return connectHID(false); }));
+  el("btnHIDAll").addEventListener("click", guard(function () { return connectHID(true); }));
   el("btnDisconnect").addEventListener("click", guard(disconnect));
   el("btnRead").addEventListener("click", guard(doRead));
   el("btnApply").addEventListener("click", guard(doApply));
