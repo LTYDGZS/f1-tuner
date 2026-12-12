@@ -57,6 +57,18 @@
   .ctl label{font-size:14px;font-weight:600}
   .ctl .sub{font-size:11.5px;color:var(--muted);font-weight:400;margin-top:2px}
   .ctl .val{font-variant-numeric:tabular-nums;color:var(--accent);font-weight:650;font-size:14px;white-space:nowrap}
+  .fields{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  @media (max-width:560px){.fields{grid-template-columns:1fr}}
+  .field{display:flex;align-items:center;justify-content:space-between;gap:10px;
+         background:#0f1730;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+  .field>span{font-size:13px;font-weight:600;min-width:0}
+  .field>span i{display:block;font-style:normal;font-size:11px;color:var(--muted);font-weight:400;margin-top:2px}
+  .inp{display:flex;align-items:center;gap:5px;flex:0 0 auto}
+  .inp input{width:88px;background:#0b1020;border:1px solid var(--line);color:var(--text);
+             border-radius:8px;padding:9px 10px;font:14px/1 inherit;text-align:right;
+             font-variant-numeric:tabular-nums;font-family:inherit}
+  .inp input:focus{outline:none;border-color:var(--accent)}
+  .inp em{font-style:normal;font-size:12px;color:var(--muted);min-width:24px}
   input[type=range]{width:100%;-webkit-appearance:none;height:34px;background:transparent;margin:0}
   input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:4px;
     background:linear-gradient(90deg,#2f7fe0,#38d39f)}
@@ -126,46 +138,27 @@
   </section>
 
   <section class="card">
-    <h2>参数</h2>
+    <h2>参数（直接填数值）</h2>
 
-    <div class="ctl">
-      <div class="top">
-        <div><label for="maxFactor">最高加速倍率</label><div class="sub">快速甩动时最大放大倍数</div></div>
-        <div class="val"><span id="maxFactorTxt">2.60</span>×</div>
-      </div>
-      <input type="range" id="maxFactor" min="1000" max="5000" step="50" value="2600">
-    </div>
-
-    <div class="ctl">
-      <div class="top">
-        <div><label for="minFactor">低速倍率</label><div class="sub">慢速微调时的倍率，1.00 表示不减速</div></div>
-        <div class="val"><span id="minFactorTxt">1.00</span>×</div>
-      </div>
-      <input type="range" id="minFactor" min="300" max="1500" step="10" value="1000">
-    </div>
-
-    <div class="ctl">
-      <div class="top">
-        <div><label for="speedThreshold">加速起点</label><div class="sub">超过这个速度开始加速（counts/秒）</div></div>
-        <div class="val"><span id="speedThresholdTxt">1200</span></div>
-      </div>
-      <input type="range" id="speedThreshold" min="200" max="6000" step="50" value="1200">
-    </div>
-
-    <div class="ctl">
-      <div class="top">
-        <div><label for="speedMax">满加速速度</label><div class="sub">达到这里吃满最高倍率</div></div>
-        <div class="val"><span id="speedMaxTxt">6000</span></div>
-      </div>
-      <input type="range" id="speedMax" min="1000" max="16000" step="100" value="6000">
-    </div>
-
-    <div class="ctl">
-      <div class="top">
-        <div><label for="exponent">曲线形状</label><div class="sub">1=线性 2=二次（更跟手）3~4=更激进</div></div>
-        <div class="val"><span id="exponentTxt">2</span></div>
-      </div>
-      <input type="range" id="exponent" min="1" max="4" step="1" value="2">
+    <div class="fields">
+      <label class="field"><span>最低倍率 <i>低于 1.00 会让慢速更慢</i></span>
+        <div class="inp"><input type="number" id="minFactor" step="0.01" min="0.10" max="2.00" value="1.00"><em>×</em></div>
+      </label>
+      <label class="field"><span>最高倍率 <i>快速甩动时的放大上限</i></span>
+        <div class="inp"><input type="number" id="maxFactor" step="0.01" min="0.10" max="8.00" value="2.60"><em>×</em></div>
+      </label>
+      <label class="field"><span>倍率硬封顶 <i>cap，0 表示不封顶</i></span>
+        <div class="inp"><input type="number" id="capFactor" step="0.01" min="0" max="20.00" value="5.00"><em>×</em></div>
+      </label>
+      <label class="field"><span>加速起点 <i>超过这个速度开始加速</i></span>
+        <div class="inp"><input type="number" id="speedThreshold" step="50" min="100" max="64000" value="1200"><em>cps</em></div>
+      </label>
+      <label class="field"><span>满加速速度 <i>到这里吃满最高倍率</i></span>
+        <div class="inp"><input type="number" id="speedMax" step="100" min="200" max="128000" value="6000"><em>cps</em></div>
+      </label>
+      <label class="field"><span>曲线形状 <i>1 线性 · 2 二次 · 3~4 更激进</i></span>
+        <div class="inp"><input type="number" id="exponent" step="1" min="1" max="4" value="2"><em>次</em></div>
+      </label>
     </div>
 
     <div class="row" style="margin-top:18px">
@@ -232,12 +225,12 @@
   function fmt(v) { return (v / 1000).toFixed(2); }
   function defaultParams() {
     return { enabled: true, exponent: 2, min_factor: 1000, max_factor: 2600,
-             speed_threshold: 1200, speed_max: 6000, dpi: 0 };
+             speed_threshold: 1200, speed_max: 6000, dpi: 0, cap_factor: 5000 };
   }
 
-  /* ---------- 16 byte wire format (shared by USB and BLE) ---------- */
+  /* ---------- 18 byte wire format (shared by USB and BLE) ---------- */
   function paramsToBytes(p) {
-    var b = new Uint8Array(16);
+    var b = new Uint8Array(18);
     b[0] = p.enabled ? 1 : 0;
     b[1] = p.exponent & 0xff;
     b[2] = p.min_factor & 0xff; b[3] = (p.min_factor >> 8) & 0xff;
@@ -247,6 +240,7 @@
     b[10] = p.speed_max & 0xff; b[11] = (p.speed_max >>> 8) & 0xff;
     b[12] = (p.speed_max >>> 16) & 0xff; b[13] = (p.speed_max >>> 24) & 0xff;
     b[14] = p.dpi & 0xff; b[15] = (p.dpi >> 8) & 0xff;
+    b[16] = p.cap_factor & 0xff; b[17] = (p.cap_factor >> 8) & 0xff;
     return b;
   }
   function bytesToParams(b) {
@@ -257,7 +251,8 @@
       max_factor: b[4] | (b[5] << 8),
       speed_threshold: (b[6] | (b[7] << 8) | (b[8] << 16) | (b[9] << 24)) >>> 0,
       speed_max: (b[10] | (b[11] << 8) | (b[12] << 16) | (b[13] << 24)) >>> 0,
-      dpi: b[14] | (b[15] << 8)
+      dpi: b[14] | (b[15] << 8),
+      cap_factor: b[16] | (b[17] << 8)
     };
   }
 
@@ -324,7 +319,7 @@
       read: async function () {
         var r = await transact(CMD_GET);
         if (r[0] !== 0) throw new Error("读取失败，状态 " + r[0]);
-        return bytesToParams(r.subarray(2, 18));
+        return bytesToParams(r.subarray(2, 20));
       },
       write: async function (p) {
         var r = await transact(CMD_SET, paramsToBytes(p));
@@ -441,7 +436,8 @@
     syncInputs();
     redraw();
     log("读取：" + fmt(params.min_factor) + "× → " + fmt(params.max_factor) +
-        "×，起点 " + params.speed_threshold + "，满速 " + params.speed_max +
+        "×，封顶 " + (params.cap_factor ? fmt(params.cap_factor) + "×" : "关") +
+        "，起点 " + params.speed_threshold + "，满速 " + params.speed_max +
         "，形状 " + params.exponent + (params.enabled ? "" : "（已关闭加速）"));
   }
 
@@ -538,6 +534,16 @@
     ctx.beginPath(); ctx.moveTo(padL, Y(1000)); ctx.lineTo(padL + w, Y(1000)); ctx.stroke();
     ctx.setLineDash([]);
 
+    if (params.cap_factor > 0 && params.cap_factor < yMax) {
+      ctx.strokeStyle = "rgba(255,107,107,.65)";
+      ctx.setLineDash([6, 5]);
+      ctx.beginPath();
+      ctx.moveTo(padL, Y(params.cap_factor));
+      ctx.lineTo(padL + w, Y(params.cap_factor));
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
     var grad = ctx.createLinearGradient(padL, 0, padL + w, 0);
     grad.addColorStop(0, "#4da3ff");
     grad.addColorStop(1, "#38d39f");
@@ -569,39 +575,37 @@
   /* ---------- inputs ---------- */
   function syncInputs() {
     el("enabled").checked = params.enabled;
-    el("minFactor").value = params.min_factor;
-    el("maxFactor").value = params.max_factor;
+    el("minFactor").value = (params.min_factor / 1000).toFixed(2);
+    el("maxFactor").value = (params.max_factor / 1000).toFixed(2);
+    el("capFactor").value = (params.cap_factor / 1000).toFixed(2);
     el("speedThreshold").value = params.speed_threshold;
     el("speedMax").value = params.speed_max;
     el("exponent").value = params.exponent;
-    refreshLabels();
+  }
+  function num(id, fallback) {
+    var v = parseFloat(el(id).value);
+    return isFinite(v) ? v : fallback;
   }
   function collectInputs() {
     params.enabled = el("enabled").checked;
-    params.min_factor = +el("minFactor").value;
-    params.max_factor = +el("maxFactor").value;
-    params.speed_threshold = +el("speedThreshold").value;
-    params.speed_max = +el("speedMax").value;
-    params.exponent = +el("exponent").value;
+    params.min_factor = Math.round(num("minFactor", 1) * 1000);
+    params.max_factor = Math.round(num("maxFactor", 2.6) * 1000);
+    params.cap_factor = Math.round(num("capFactor", 0) * 1000);
+    params.speed_threshold = Math.round(num("speedThreshold", 1200));
+    params.speed_max = Math.round(num("speedMax", 6000));
+    params.exponent = Math.round(num("exponent", 2));
     if (params.speed_max <= params.speed_threshold) {
       params.speed_max = params.speed_threshold + 100;
       el("speedMax").value = params.speed_max;
     }
     if (params.max_factor < params.min_factor) {
       params.max_factor = params.min_factor;
-      el("maxFactor").value = params.max_factor;
+      el("maxFactor").value = (params.max_factor / 1000).toFixed(2);
     }
   }
-  function refreshLabels() {
-    el("maxFactorTxt").textContent = fmt(+el("maxFactor").value);
-    el("minFactorTxt").textContent = fmt(+el("minFactor").value);
-    el("speedThresholdTxt").textContent = el("speedThreshold").value;
-    el("speedMaxTxt").textContent = el("speedMax").value;
-    el("exponentTxt").textContent = el("exponent").value;
-  }
-  function onAnyInput() { collectInputs(); refreshLabels(); redraw(); }
+  function onAnyInput() { collectInputs(); redraw(); }
 
-  ["minFactor", "maxFactor", "speedThreshold", "speedMax", "exponent", "enabled"].forEach(function (id) {
+  ["minFactor", "maxFactor", "capFactor", "speedThreshold", "speedMax", "exponent", "enabled"].forEach(function (id) {
     el(id).addEventListener("input", onAnyInput);
     el(id).addEventListener("change", onAnyInput);
   });
@@ -637,10 +641,10 @@
 
   /* ---------- presets / import / export ---------- */
   var PRESETS = {
-    balanced:  { enabled: true, min_factor: 1000, max_factor: 2600, speed_threshold: 1200, speed_max: 6000, exponent: 2 },
-    gaming:    { enabled: true, min_factor: 1000, max_factor: 3400, speed_threshold: 900,  speed_max: 5200, exponent: 2 },
-    precision: { enabled: true, min_factor: 700,  max_factor: 1600, speed_threshold: 2000, speed_max: 7000, exponent: 1 },
-    off:       { enabled: false, min_factor: 1000, max_factor: 2000, speed_threshold: 1200, speed_max: 6000, exponent: 2 }
+    balanced:  { enabled: true, min_factor: 1000, max_factor: 2600, speed_threshold: 1200, speed_max: 6000, exponent: 2, cap_factor: 5000 },
+    gaming:    { enabled: true, min_factor: 1000, max_factor: 3400, speed_threshold: 900,  speed_max: 5200, exponent: 2, cap_factor: 5000 },
+    precision: { enabled: true, min_factor: 700,  max_factor: 1600, speed_threshold: 2000, speed_max: 7000, exponent: 1, cap_factor: 3000 },
+    off:       { enabled: false, min_factor: 1000, max_factor: 2000, speed_threshold: 1200, speed_max: 6000, exponent: 2, cap_factor: 0 }
   };
   Array.prototype.forEach.call(document.querySelectorAll("[data-preset]"), function (btn) {
     btn.addEventListener("click", function () {
@@ -652,6 +656,7 @@
       params.speed_threshold = p.speed_threshold;
       params.speed_max = p.speed_max;
       params.exponent = p.exponent;
+      params.cap_factor = p.cap_factor;
       syncInputs();
       redraw();
       log("已载入预设「" + btn.textContent + "」，点「应用并保存」写入鼠标。");
@@ -685,6 +690,7 @@
         params.speed_threshold = p.speed_threshold | 0;
         params.speed_max = p.speed_max | 0;
         params.exponent = p.exponent | 0;
+        params.cap_factor = p.cap_factor | 0;
         syncInputs();
         redraw();
         log("配置已导入，点「应用并保存」写入鼠标。");
