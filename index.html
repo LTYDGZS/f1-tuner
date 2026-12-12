@@ -209,8 +209,8 @@
       <label class="field"><span>跃迁起点 <i>超过这个速度就跳过中段，0 = 关闭</i></span>
         <div class="inp"><input type="number" id="jumpFrom" step="100" min="0" max="60000" value="0"><em>cps</em></div>
       </label>
-      <label class="field"><span>跃迁增益 <i>阈值以上倍率不低于此值，曲线不变</i></span>
-        <div class="inp"><input type="number" id="jumpTo" step="0.05" min="0" max="20" value="0"><em>×</em></div>
+      <label class="field"><span>跃迁落点 <i>跳到这个速度位置，中间段整段跳过</i></span>
+        <div class="inp"><input type="number" id="jumpTo" step="100" min="0" max="65000" value="0"><em>cps</em></div>
       </label>
       <label class="field"><span>锚点数量 <i>0/1 = 用上面参数；2~8 = 用锚点折线</i></span>
         <div class="inp"><input type="number" id="anchorCount" step="1" min="0" max="8" value="0"><em>个</em></div>
@@ -725,12 +725,12 @@
     for (var i = 1; i < exp; i++) acc = acc * t / SCALE;
     return acc;
   }
-  /* 跃迁 is a floor on the multiplier above the trigger speed; the curve keeps
-     its shape (mirrors the firmware). */
+  /* 跃迁 (skip): speeds between jump_from and jump_to evaluate as jump_to, so
+     the whole middle segment is skipped (mirrors the firmware). */
   function effectiveFactor(cps, p) {
-    var f = curveFactor(cps, p);
-    if (p.jump_from > 0 && cps >= p.jump_from && f < p.jump_to) return p.jump_to;
-    return f;
+    var c = cps;
+    if (p.jump_from > 0 && cps >= p.jump_from && cps < p.jump_to) c = p.jump_to;
+    return curveFactor(c, p);
   }
   function anchorFactor(cps, p) {
     var a = p.anchors || [];
@@ -918,26 +918,33 @@
       if (started) ctx.stroke();
     }
 
-    if (params.jump_from > 0 && params.jump_to > 0) {
-      var jx = X(params.jump_from);
-      var jy = Y(Math.min(params.jump_to, yMax));
-      /* the lifted output above the trigger speed */
-      ctx.strokeStyle = "rgba(255,180,84,.95)";
-      ctx.lineWidth = 2.2;
-      ctx.setLineDash([6, 4]);
+    if (params.jump_from > 0 && params.jump_to > params.jump_from) {
+      var jx0 = X(params.jump_from);
+      var jx1 = Math.min(X(params.jump_to), padL + w);
+      var fLow = curveFactor(params.jump_from, params);
+      var fHigh = curveFactor(params.jump_to, params);
+
+      /* the band that gets skipped */
+      ctx.fillStyle = "rgba(255,180,84,.10)";
+      ctx.fillRect(jx0, padT, Math.max(0, jx1 - jx0), h);
+
+      /* the jump itself */
+      ctx.strokeStyle = "rgba(255,180,84,.9)";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 3]);
       ctx.beginPath();
-      ctx.moveTo(jx, jy);
-      ctx.lineTo(padL + w, jy);
+      ctx.moveTo(jx0, Y(Math.min(fLow, yMax)));
+      ctx.lineTo(jx0, Y(Math.min(fHigh, yMax)));
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(jx0, Y(Math.min(fHigh, yMax)));
+      ctx.lineTo(jx1, Y(Math.min(fHigh, yMax)));
       ctx.stroke();
       ctx.setLineDash([]);
-      /* vertical marker at the trigger */
-      ctx.strokeStyle = "rgba(255,180,84,.55)";
-      ctx.setLineDash([3, 3]);
-      ctx.beginPath();
-      ctx.moveTo(jx, padT);
-      ctx.lineTo(jx, padT + h);
-      ctx.stroke();
-      ctx.setLineDash([]);
+
+      ctx.fillStyle = "rgba(255,180,84,.95)";
+      ctx.font = "10px Consolas, monospace";
+      ctx.fillText("跳过中间段", jx0 + 4, padT + 12);
     }
 
     if (liveCps !== null) {
@@ -1108,7 +1115,7 @@
     el("capFactor").value = (params.cap_factor / 1000).toFixed(2);
     el("scaleFactor").value = (params.scale_factor / 1000).toFixed(2);
     el("jumpFrom").value = params.jump_from;
-    el("jumpTo").value = (params.jump_to / 1000).toFixed(2);
+    el("jumpTo").value = params.jump_to;
     if (el("anchorCount")) el("anchorCount").value = params.anchor_count || 0;
     if (el("anchorHint")) {
       var inAnchor = (params.anchor_count || 0) >= 2;
@@ -1131,10 +1138,13 @@
     params.cap_factor = Math.round(num("capFactor", 0) * 1000);
     params.scale_factor = Math.round(num("scaleFactor", 1) * 1000);
     params.jump_from = Math.round(num("jumpFrom", 0));
-    params.jump_to = Math.round(num("jumpTo", 0) * 1000);
+    params.jump_to = Math.round(num("jumpTo", 0));
     if (params.jump_from === 0) {
       params.jump_to = 0;
-      el("jumpTo").value = "0.00";
+      el("jumpTo").value = 0;
+    } else if (params.jump_to <= params.jump_from) {
+      params.jump_to = params.jump_from + 100;
+      el("jumpTo").value = params.jump_to;
     }
     var want = Math.round(num("anchorCount", 0));
     want = clamp(want, 0, 8);
