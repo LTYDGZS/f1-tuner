@@ -208,8 +208,8 @@
       <label class="field"><span>跃迁起点 <i>超过这个速度就跳过中段，0 = 关闭</i></span>
         <div class="inp"><input type="number" id="jumpFrom" step="100" min="0" max="60000" value="0"><em>cps</em></div>
       </label>
-      <label class="field"><span>跃迁落点 <i>直接跳到这个速度对应的倍率</i></span>
-        <div class="inp"><input type="number" id="jumpTo" step="100" min="0" max="65000" value="0"><em>cps</em></div>
+      <label class="field"><span>跃迁增益 <i>阈值以上倍率不低于此值，曲线不变</i></span>
+        <div class="inp"><input type="number" id="jumpTo" step="0.05" min="0" max="20" value="0"><em>×</em></div>
       </label>
       <label class="field"><span>锚点数量 <i>0/1 = 用上面参数；2~8 = 用锚点折线</i></span>
         <div class="inp"><input type="number" id="anchorCount" step="1" min="0" max="8" value="0"><em>个</em></div>
@@ -724,9 +724,12 @@
     for (var i = 1; i < exp; i++) acc = acc * t / SCALE;
     return acc;
   }
-  function applyJump(cps, p) {
-    if (p.jump_from > 0 && cps >= p.jump_from && cps < p.jump_to) return p.jump_to;
-    return cps;
+  /* 跃迁 is a floor on the multiplier above the trigger speed; the curve keeps
+     its shape (mirrors the firmware). */
+  function effectiveFactor(cps, p) {
+    var f = curveFactor(cps, p);
+    if (p.jump_from > 0 && cps >= p.jump_from && f < p.jump_to) return p.jump_to;
+    return f;
   }
   function anchorFactor(cps, p) {
     var a = p.anchors || [];
@@ -875,28 +878,48 @@
     var N = 200;
     for (var k = 0; k <= N; k++) {
       var cps = xMax * k / N;
-      var f = params.enabled ? curveFactor(applyJump(cps, params), params) : 1000;
+      var f = params.enabled ? effectiveFactor(cps, params) : 1000;
       var px = X(cps), py = Y(f);
       if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
     }
     ctx.stroke();
 
-    if (params.jump_from > 0 && params.jump_to > params.jump_from) {
+    if (params.jump_from > 0 && params.jump_to > 0) {
       var jx = X(params.jump_from);
-      var jTop = Y(Math.min(curveFactor(params.jump_to, params), yMax));
-      var jBot = Y(Math.min(curveFactor(params.jump_from, params), yMax));
-      ctx.strokeStyle = "rgba(255,180,84,.9)";
-      ctx.lineWidth = 2;
-      ctx.setLineDash([4, 3]);
-      ctx.beginPath(); ctx.moveTo(jx, jBot); ctx.lineTo(jx, jTop); ctx.stroke();
+      var jy = Y(Math.min(params.jump_to, yMax));
+      /* the lifted output above the trigger speed */
+      ctx.strokeStyle = "rgba(255,180,84,.95)";
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      ctx.moveTo(jx, jy);
+      ctx.lineTo(padL + w, jy);
+      ctx.stroke();
       ctx.setLineDash([]);
-      /* shaded band that is skipped */
-      ctx.fillStyle = "rgba(255,180,84,.10)";
-      ctx.fillRect(jx, padT, Math.max(0, X(params.jump_to) - jx), h);
+      /* where the base curve is lifted, shade it */
+      ctx.fillStyle = "rgba(255,180,84,.12)";
+      var step = Math.max(1, Math.floor(w / 3));
+      for (var sx = jx; sx < padL + w; sx += step) {
+        var c0 = g.invX(sx), c1 = g.invX(Math.min(sx + step, padL + w));
+        var f0 = curveFactor(c0, params), f1 = curveFactor(c1, params);
+        var top = Y(Math.min(params.jump_to, yMax));
+        if (f0 < params.jump_to) {
+          ctx.fillRect(sx, top, Math.min(step, padL + w - sx),
+                       Math.max(0, Y(f0) - top));
+        }
+      }
+      /* vertical marker at the trigger */
+      ctx.strokeStyle = "rgba(255,180,84,.55)";
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(jx, padT);
+      ctx.lineTo(jx, padT + h);
+      ctx.stroke();
+      ctx.setLineDash([]);
     }
 
     if (liveCps !== null) {
-      var lf = params.enabled ? curveFactor(applyJump(liveCps, params), params) : 1000;
+      var lf = params.enabled ? effectiveFactor(liveCps, params) : 1000;
       var lx = Math.min(X(liveCps), padL + w);
       var ly = Y(Math.min(lf, yMax));
       ctx.fillStyle = "rgba(255,180,84,.95)";
@@ -909,7 +932,7 @@
     drawHandles(ctx, g);
 
     el("lgThr").textContent = params.enabled
-      ? fmt(curveFactor(applyJump(params.speed_threshold, params), params)) + "x @" + params.speed_threshold : "关闭";
+      ? fmt(effectiveFactor(params.speed_threshold, params)) + "x @" + params.speed_threshold : "关闭";
     el("lgMax").textContent = fmt(params.max_factor) + "x";
   }
 
@@ -1040,7 +1063,7 @@
     el("capFactor").value = (params.cap_factor / 1000).toFixed(2);
     el("scaleFactor").value = (params.scale_factor / 1000).toFixed(2);
     el("jumpFrom").value = params.jump_from;
-    el("jumpTo").value = params.jump_to;
+    el("jumpTo").value = (params.jump_to / 1000).toFixed(2);
     if (el("anchorCount")) el("anchorCount").value = params.anchor_count || 0;
     if (el("anchorHint")) {
       var inAnchor = (params.anchor_count || 0) >= 2;
@@ -1063,14 +1086,10 @@
     params.cap_factor = Math.round(num("capFactor", 0) * 1000);
     params.scale_factor = Math.round(num("scaleFactor", 1) * 1000);
     params.jump_from = Math.round(num("jumpFrom", 0));
-    params.jump_to = Math.round(num("jumpTo", 0));
-    if (params.jump_from > 0 && params.jump_to <= params.jump_from) {
-      params.jump_to = params.jump_from + 100;
-      el("jumpTo").value = params.jump_to;
-    }
+    params.jump_to = Math.round(num("jumpTo", 0) * 1000);
     if (params.jump_from === 0) {
       params.jump_to = 0;
-      el("jumpTo").value = 0;
+      el("jumpTo").value = "0.00";
     }
     var want = Math.round(num("anchorCount", 0));
     want = clamp(want, 0, 8);
