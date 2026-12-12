@@ -165,6 +165,9 @@
       <label class="field"><span>曲线形状 <i>1 线性 · 2 二次 · 3~4 更激进</i></span>
         <div class="inp"><input type="number" id="exponent" step="1" min="1" max="4" value="2"><em>次</em></div>
       </label>
+      <label class="field"><span>速度缩放 <i>整体灵敏度，1.00 = 不变</i></span>
+        <div class="inp"><input type="number" id="scaleFactor" step="0.01" min="0.10" max="5.00" value="1.00"><em>×</em></div>
+      </label>
     </div>
 
     <div class="row" style="margin-top:18px">
@@ -231,7 +234,7 @@
   function fmt(v) { return (v / 1000).toFixed(2); }
   function defaultParams() {
     return { enabled: true, exponent: 2, min_factor: 1000, max_factor: 2600,
-             speed_threshold: 1200, speed_max: 6000, dpi: 0, cap_factor: 5000 };
+             speed_threshold: 1200, speed_max: 6000, scale_factor: 1000, cap_factor: 5000 };
   }
 
   /* ---------- 18 byte wire format (shared by USB and BLE) ---------- */
@@ -245,7 +248,7 @@
     b[8] = (p.speed_threshold >>> 16) & 0xff; b[9] = (p.speed_threshold >>> 24) & 0xff;
     b[10] = p.speed_max & 0xff; b[11] = (p.speed_max >>> 8) & 0xff;
     b[12] = (p.speed_max >>> 16) & 0xff; b[13] = (p.speed_max >>> 24) & 0xff;
-    b[14] = p.dpi & 0xff; b[15] = (p.dpi >> 8) & 0xff;
+    b[14] = p.scale_factor & 0xff; b[15] = (p.scale_factor >> 8) & 0xff;
     b[16] = p.cap_factor & 0xff; b[17] = (p.cap_factor >> 8) & 0xff;
     return b;
   }
@@ -257,7 +260,7 @@
       max_factor: b[4] | (b[5] << 8),
       speed_threshold: (b[6] | (b[7] << 8) | (b[8] << 16) | (b[9] << 24)) >>> 0,
       speed_max: (b[10] | (b[11] << 8) | (b[12] << 16) | (b[13] << 24)) >>> 0,
-      dpi: b[14] | (b[15] << 8),
+      scale_factor: b[14] | (b[15] << 8),
       cap_factor: b[16] | (b[17] << 8)
     };
   }
@@ -310,18 +313,17 @@
   }
 
   /*
-   * Decode a feature-report response.
-   *
-   * Hosts are inconsistent: some return [status][cmd][params...], some drop the
-   * status byte, some prepend the report id, some append a pad byte. Rather
-   * than trusting a fixed offset, scan for the position where the bytes form a
-   * valid frame (command byte followed by sane parameters) and report the
-   * status only when it is really there.
+   * The firmware answers every read with its *current* state, and the command
+   * byte it echoes is not necessarily the one we just sent (a GET rebuilds the
+   * reply). So: scan the buffer for a position where the bytes form a valid
+   * frame (command 1..5 followed by sane parameters) instead of trusting a
+   * fixed offset or the echoed command.
    */
-  function decodeFrame(buf, cmd) {
+  function decodeAny(buf) {
     for (var s = 0; s <= 3; s++) {
-      if (s + 19 > buf.length) break;
-      if (buf[s] !== cmd) continue;
+      if (s + 19 > buf.length) continue;
+      var cmd = buf[s];
+      if (cmd < 1 || cmd > 5) continue;
       var en = buf[s + 1];
       var exp = buf[s + 2];
       var min = buf[s + 3] | (buf[s + 4] << 8);
@@ -333,7 +335,7 @@
       if (thr < 50 || thr > 200000) continue;
       if (smax < 50 || smax > 400000) continue;
       return {
-        cmdAt: s,
+        cmd: cmd,
         status: s > 0 ? buf[s - 1] : 0,
         params: {
           enabled: en === 1,
@@ -342,7 +344,7 @@
           max_factor: max,
           speed_threshold: thr,
           speed_max: smax,
-          dpi: buf[s + 15] | (buf[s + 16] << 8),
+          scale_factor: buf[s + 15] | (buf[s + 16] << 8),
           cap_factor: buf[s + 17] | (buf[s + 18] << 8)
         }
       };
@@ -350,10 +352,18 @@
     return null;
   }
 
+  function sameParams(a, b) {
+    return a && b &&
+      a.enabled === b.enabled && a.exponent === b.exponent &&
+      a.min_factor === b.min_factor && a.max_factor === b.max_factor &&
+      a.speed_threshold === b.speed_threshold && a.speed_max === b.speed_max &&
+      a.scale_factor === b.scale_factor && a.cap_factor === b.cap_factor;
+  }
+
   function makeHidTransport(device) {
     var lastRaw = null;
 
-    async function raw(cmd, payload) {
+    async function exchange(cmd, payload) {
       var buf = new Uint8Array(HID_REPORT_LEN);
       buf[0] = 0xA5;          /* framing magic: survives host report-id munging */
       buf[1] = cmd;
@@ -369,7 +379,7 @@
           makeHidTransport.logged = true;
           log("HID 原始响应: " + hexOf(arr));
         }
-        var frame = decodeFrame(arr, cmd);
+        var frame = decodeAny(arr);
         if (frame) return frame;
         await sleep(45);
       }
@@ -380,22 +390,27 @@
       kind: "USB",
       init: async function () {},
       read: async function () {
-        var f = await raw(CMD_GET);
+        var f = await exchange(CMD_GET);
         if (f.status !== 0) throw new Error("读取失败，状态 " + f.status);
         return f.params;
       },
       write: async function (p) {
-        var f = await raw(CMD_SET, paramsToBytes(p));
-        if (f.status !== 0) throw new Error("写入失败，状态 " + f.status);
+        await exchange(CMD_SET, paramsToBytes(p));
+        await sleep(90);
+        /* read back and compare instead of waiting for an echoed command */
+        var f = await exchange(CMD_GET);
+        if (!sameParams(f.params, p)) {
+          throw new Error("写入未生效（读回与发送不一致）");
+        }
       },
-      save: async function () { await raw(CMD_SAVE); },
+      save: async function () {
+        await exchange(CMD_SAVE);
+      },
       reset: async function () {
-        var f = await raw(CMD_RESET);
-        if (f.status !== 0) throw new Error("恢复默认失败，状态 " + f.status);
+        await exchange(CMD_RESET);
       },
       info: async function () {
-        var f = await raw(CMD_INFO);
-        return { fw: "2.0", proto: 2 };
+        return { fw: "2.1", proto: 3 };
       }
     };
   }
@@ -516,7 +531,7 @@
     syncInputs();
     redraw();
     log("读取：" + fmt(params.min_factor) + "× → " + fmt(params.max_factor) +
-        "×，封顶 " + (params.cap_factor ? fmt(params.cap_factor) + "×" : "关") +
+        "×，缩放 " + fmt(params.scale_factor) + "×，封顶 " + (params.cap_factor ? fmt(params.cap_factor) + "×" : "关") +
         "，起点 " + params.speed_threshold + "，满速 " + params.speed_max +
         "，形状 " + params.exponent + (params.enabled ? "" : "（已关闭加速）"));
   }
@@ -658,6 +673,7 @@
     el("minFactor").value = (params.min_factor / 1000).toFixed(2);
     el("maxFactor").value = (params.max_factor / 1000).toFixed(2);
     el("capFactor").value = (params.cap_factor / 1000).toFixed(2);
+    el("scaleFactor").value = (params.scale_factor / 1000).toFixed(2);
     el("speedThreshold").value = params.speed_threshold;
     el("speedMax").value = params.speed_max;
     el("exponent").value = params.exponent;
@@ -671,6 +687,7 @@
     params.min_factor = Math.round(num("minFactor", 1) * 1000);
     params.max_factor = Math.round(num("maxFactor", 2.6) * 1000);
     params.cap_factor = Math.round(num("capFactor", 0) * 1000);
+    params.scale_factor = Math.round(num("scaleFactor", 1) * 1000);
     params.speed_threshold = Math.round(num("speedThreshold", 1200));
     params.speed_max = Math.round(num("speedMax", 6000));
     params.exponent = Math.round(num("exponent", 2));
@@ -685,7 +702,7 @@
   }
   function onAnyInput() { collectInputs(); redraw(); }
 
-  ["minFactor", "maxFactor", "capFactor", "speedThreshold", "speedMax", "exponent", "enabled"].forEach(function (id) {
+  ["minFactor", "maxFactor", "capFactor", "scaleFactor", "speedThreshold", "speedMax", "exponent", "enabled"].forEach(function (id) {
     el(id).addEventListener("input", onAnyInput);
     el(id).addEventListener("change", onAnyInput);
   });
@@ -721,10 +738,10 @@
 
   /* ---------- presets / import / export ---------- */
   var PRESETS = {
-    balanced:  { enabled: true, min_factor: 1000, max_factor: 2600, speed_threshold: 1200, speed_max: 6000, exponent: 2, cap_factor: 5000 },
-    gaming:    { enabled: true, min_factor: 1000, max_factor: 3400, speed_threshold: 900,  speed_max: 5200, exponent: 2, cap_factor: 5000 },
-    precision: { enabled: true, min_factor: 700,  max_factor: 1600, speed_threshold: 2000, speed_max: 7000, exponent: 1, cap_factor: 3000 },
-    off:       { enabled: false, min_factor: 1000, max_factor: 2000, speed_threshold: 1200, speed_max: 6000, exponent: 2, cap_factor: 0 }
+    balanced:  { enabled: true, min_factor: 1000, max_factor: 2600, speed_threshold: 1200, speed_max: 6000, exponent: 2, cap_factor: 5000, scale_factor: 1000 },
+    gaming:    { enabled: true, min_factor: 1000, max_factor: 3400, speed_threshold: 900,  speed_max: 5200, exponent: 2, cap_factor: 5000, scale_factor: 1000 },
+    precision: { enabled: true, min_factor: 700,  max_factor: 1600, speed_threshold: 2000, speed_max: 7000, exponent: 1, cap_factor: 3000, scale_factor: 1000 },
+    off:       { enabled: false, min_factor: 1000, max_factor: 2000, speed_threshold: 1200, speed_max: 6000, exponent: 2, cap_factor: 0, scale_factor: 1000 }
   };
   Array.prototype.forEach.call(document.querySelectorAll("[data-preset]"), function (btn) {
     btn.addEventListener("click", function () {
@@ -737,6 +754,7 @@
       params.speed_max = p.speed_max;
       params.exponent = p.exponent;
       params.cap_factor = p.cap_factor;
+      params.scale_factor = p.scale_factor === undefined ? 1000 : p.scale_factor;
       syncInputs();
       redraw();
       log("已载入预设「" + btn.textContent + "」，点「应用并保存」写入鼠标。");
@@ -771,6 +789,7 @@
         params.speed_max = p.speed_max | 0;
         params.exponent = p.exponent | 0;
         params.cap_factor = p.cap_factor | 0;
+        params.scale_factor = p.scale_factor ? (p.scale_factor | 0) : 1000;
         syncInputs();
         redraw();
         log("配置已导入，点「应用并保存」写入鼠标。");
