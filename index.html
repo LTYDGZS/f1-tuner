@@ -304,8 +304,9 @@
   function makeHidTransport(device) {
     async function transact(cmd, payload) {
       var buf = new Uint8Array(HID_REPORT_LEN);
-      buf[0] = cmd;
-      if (payload) buf.set(payload, 1);
+      buf[0] = 0xA5;          /* framing magic: survives host report-id munging */
+      buf[1] = cmd;
+      if (payload) buf.set(payload, 2);
       await device.sendFeatureReport(HID_REPORT_ID, buf);
       await sleep(60);
       for (var i = 0; i < 4; i++) {
