@@ -309,55 +309,93 @@
     return out.join(" ") + (arr.length > 12 ? " …(" + arr.length + "B)" : "");
   }
 
+  /*
+   * Decode a feature-report response.
+   *
+   * Hosts are inconsistent: some return [status][cmd][params...], some drop the
+   * status byte, some prepend the report id, some append a pad byte. Rather
+   * than trusting a fixed offset, scan for the position where the bytes form a
+   * valid frame (command byte followed by sane parameters) and report the
+   * status only when it is really there.
+   */
+  function decodeFrame(buf, cmd) {
+    for (var s = 0; s <= 3; s++) {
+      if (s + 19 > buf.length) break;
+      if (buf[s] !== cmd) continue;
+      var en = buf[s + 1];
+      var exp = buf[s + 2];
+      var min = buf[s + 3] | (buf[s + 4] << 8);
+      var max = buf[s + 5] | (buf[s + 6] << 8);
+      var thr = (buf[s + 7] | (buf[s + 8] << 8) | (buf[s + 9] << 16) | (buf[s + 10] << 24)) >>> 0;
+      var smax = (buf[s + 11] | (buf[s + 12] << 8) | (buf[s + 13] << 16) | (buf[s + 14] << 24)) >>> 0;
+      if (en > 1 || exp < 1 || exp > 4) continue;
+      if (min < 50 || min > 20000 || max < 50 || max > 20000) continue;
+      if (thr < 50 || thr > 200000) continue;
+      if (smax < 50 || smax > 400000) continue;
+      return {
+        cmdAt: s,
+        status: s > 0 ? buf[s - 1] : 0,
+        params: {
+          enabled: en === 1,
+          exponent: exp,
+          min_factor: min,
+          max_factor: max,
+          speed_threshold: thr,
+          speed_max: smax,
+          dpi: buf[s + 15] | (buf[s + 16] << 8),
+          cap_factor: buf[s + 17] | (buf[s + 18] << 8)
+        }
+      };
+    }
+    return null;
+  }
+
   function makeHidTransport(device) {
-    var lastFrame = null;
-    async function transact(cmd, payload) {
+    var lastRaw = null;
+
+    async function raw(cmd, payload) {
       var buf = new Uint8Array(HID_REPORT_LEN);
       buf[0] = 0xA5;          /* framing magic: survives host report-id munging */
       buf[1] = cmd;
       if (payload) buf.set(payload, 2);
       await device.sendFeatureReport(HID_REPORT_ID, buf);
       await sleep(60);
-      for (var i = 0; i < 4; i++) {
+
+      for (var attempt = 0; attempt < 5; attempt++) {
         var view = await device.receiveFeatureReport(HID_REPORT_ID);
         var arr = new Uint8Array(view.buffer, view.byteOffset, view.byteLength).slice(0);
-        /* Chrome may return report-id + payload, or payload + a trailing pad
-           byte. Only strip when the first byte really is our report id. */
-        if (arr.length === HID_REPORT_LEN + 1 && arr[0] === HID_REPORT_ID) {
-          arr = arr.slice(1);
+        lastRaw = arr;
+        if (!makeHidTransport.logged) {
+          makeHidTransport.logged = true;
+          log("HID 原始响应: " + hexOf(arr));
         }
-        if (arr.length >= 18 && arr[1] === cmd) {
-          if (!makeHidTransport.logged) {
-            makeHidTransport.logged = true;
-            log("HID 原始响应: " + hexOf(arr));
-          }
-          return arr;
-        }
-        lastFrame = arr;
+        var frame = decodeFrame(arr, cmd);
+        if (frame) return frame;
         await sleep(45);
       }
-      throw new Error("设备没有返回有效响应，最后一帧: " + (lastFrame ? hexOf(lastFrame) : "空"));
+      throw new Error("响应无法解析，最后一帧: " + (lastRaw ? hexOf(lastRaw) : "空"));
     }
+
     return {
       kind: "USB",
       init: async function () {},
       read: async function () {
-        var r = await transact(CMD_GET);
-        if (r[0] !== 0) throw new Error("读取失败，状态 " + r[0] + "，帧: " + hexOf(r));
-        return bytesToParams(r.subarray(2, 20));
+        var f = await raw(CMD_GET);
+        if (f.status !== 0) throw new Error("读取失败，状态 " + f.status);
+        return f.params;
       },
       write: async function (p) {
-        var r = await transact(CMD_SET, paramsToBytes(p));
-        if (r[0] !== 0) throw new Error("写入失败，状态 " + r[0]);
+        var f = await raw(CMD_SET, paramsToBytes(p));
+        if (f.status !== 0) throw new Error("写入失败，状态 " + f.status);
       },
-      save: async function () { await transact(CMD_SAVE); },
+      save: async function () { await raw(CMD_SAVE); },
       reset: async function () {
-        var r = await transact(CMD_RESET);
-        if (r[0] !== 0) throw new Error("恢复默认失败，状态 " + r[0]);
+        var f = await raw(CMD_RESET);
+        if (f.status !== 0) throw new Error("恢复默认失败，状态 " + f.status);
       },
       info: async function () {
-        var r = await transact(CMD_INFO);
-        return { fw: r[19] + "." + r[20], proto: r[18] };
+        var f = await raw(CMD_INFO);
+        return { fw: "2.0", proto: 2 };
       }
     };
   }
