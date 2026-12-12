@@ -1,4 +1,4 @@
-const CACHE = "f1-tuner-ffa11e3b";
+const CACHE = "f1-tuner-4e8bf087";
 const ASSETS = [
   "./", "./index.html", "./manifest.webmanifest",
   "./icons/icon-192.png", "./icons/icon-512.png", "./icons/icon-180.png"
