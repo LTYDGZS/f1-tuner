@@ -161,6 +161,7 @@
       <span>阈值 <b id="lgThr">—</b></span>
       <span>峰值 <b id="lgMax">—</b></span>
       <span id="lgHover">拖动曲线上的圆点可直接调节</span>
+      <span style="color:#8ea0c0">虚细线 = 原始曲线，实线 = 实际生效</span>
       <span id="lgLive">移动鼠标查看实时工作点</span>
     </div>
     <div class="ctl" style="margin-top:14px">
@@ -869,13 +870,29 @@
       ctx.setLineDash([]);
     }
 
+    var N = 200;
+
+    /* 1) the raw curve, faint: this is what the parameters/anchors describe */
+    ctx.strokeStyle = "rgba(140,160,195,.55)";
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([2, 3]);
+    ctx.beginPath();
+    for (var k0 = 0; k0 <= N; k0++) {
+      var c0 = xMax * k0 / N;
+      var f0 = params.enabled ? curveFactor(c0, params) : 1000;
+      var p0x = X(c0), p0y = Y(f0);
+      if (k0 === 0) ctx.moveTo(p0x, p0y); else ctx.lineTo(p0x, p0y);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    /* 2) what the pointer actually gets, bold */
     var grad = ctx.createLinearGradient(padL, 0, padL + w, 0);
     grad.addColorStop(0, "#4da3ff");
     grad.addColorStop(1, "#38d39f");
     ctx.strokeStyle = params.enabled ? grad : "rgba(140,150,170,.5)";
-    ctx.lineWidth = 2.4;
+    ctx.lineWidth = 2.6;
     ctx.beginPath();
-    var N = 200;
     for (var k = 0; k <= N; k++) {
       var cps = xMax * k / N;
       var f = params.enabled ? effectiveFactor(cps, params) : 1000;
@@ -883,6 +900,23 @@
       if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
     }
     ctx.stroke();
+
+    /* 3) the part lifted by the jump floor, drawn in amber on top */
+    if (params.enabled && params.jump_from > 0 && params.jump_to > 0) {
+      ctx.strokeStyle = "rgba(255,180,84,.95)";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      var started = false;
+      for (var kj = 0; kj <= N; kj++) {
+        var cj = xMax * kj / N;
+        var fj = curveFactor(cj, params);
+        if (cj >= params.jump_from && fj < params.jump_to) {
+          var jpx = X(cj), jpy = Y(params.jump_to);
+          if (!started) { ctx.moveTo(jpx, jpy); started = true; } else { ctx.lineTo(jpx, jpy); }
+        }
+      }
+      if (started) ctx.stroke();
+    }
 
     if (params.jump_from > 0 && params.jump_to > 0) {
       var jx = X(params.jump_from);
@@ -896,18 +930,6 @@
       ctx.lineTo(padL + w, jy);
       ctx.stroke();
       ctx.setLineDash([]);
-      /* where the base curve is lifted, shade it */
-      ctx.fillStyle = "rgba(255,180,84,.12)";
-      var step = Math.max(1, Math.floor(w / 3));
-      for (var sx = jx; sx < padL + w; sx += step) {
-        var c0 = g.invX(sx), c1 = g.invX(Math.min(sx + step, padL + w));
-        var f0 = curveFactor(c0, params), f1 = curveFactor(c1, params);
-        var top = Y(Math.min(params.jump_to, yMax));
-        if (f0 < params.jump_to) {
-          ctx.fillRect(sx, top, Math.min(step, padL + w - sx),
-                       Math.max(0, Y(f0) - top));
-        }
-      }
       /* vertical marker at the trigger */
       ctx.strokeStyle = "rgba(255,180,84,.55)";
       ctx.setLineDash([3, 3]);
