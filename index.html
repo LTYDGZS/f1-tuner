@@ -361,7 +361,50 @@
    * frame (command 1..5 followed by sane parameters) instead of trusting a
    * fixed offset or the echoed command.
    */
+  /* v3 layout (u32 speeds, no jump) - kept so the page also works with
+     firmware built before the jump feature landed. */
+  function decodeV3(buf) {
+    for (var s = 0; s <= 3; s++) {
+      if (s + 19 > buf.length) continue;
+      var cmd = buf[s];
+      if (cmd < 1 || cmd > 5) continue;
+      var en = buf[s + 1];
+      var exp = buf[s + 2];
+      var min = buf[s + 3] | (buf[s + 4] << 8);
+      var max = buf[s + 5] | (buf[s + 6] << 8);
+      var thr = (buf[s + 7] | (buf[s + 8] << 8) | (buf[s + 9] << 16) | (buf[s + 10] << 24)) >>> 0;
+      var smax = (buf[s + 11] | (buf[s + 12] << 8) | (buf[s + 13] << 16) | (buf[s + 14] << 24)) >>> 0;
+      if (en > 1 || exp < 1 || exp > 4) continue;
+      if (min < 50 || min > 20000 || max < 50 || max > 20000) continue;
+      if (thr < 50 || thr > 200000) continue;
+      if (smax < 50 || smax > 400000) continue;
+      return {
+        cmd: cmd,
+        status: s > 0 ? buf[s - 1] : 0,
+        params: {
+          enabled: en === 1,
+          exponent: exp,
+          min_factor: min,
+          max_factor: max,
+          speed_threshold: thr,
+          speed_max: smax,
+          scale_factor: buf[s + 15] | (buf[s + 16] << 8),
+          cap_factor: buf[s + 17] | (buf[s + 18] << 8),
+          jump_from: 0,
+          jump_to: 0
+        }
+      };
+    }
+    return null;
+  }
+
   function decodeAny(buf) {
+    var v4 = decodeV4(buf);
+    if (v4) return v4;
+    return decodeV3(buf);
+  }
+
+  function decodeV4(buf) {
     for (var s = 0; s <= 3; s++) {
       if (s + 19 > buf.length) continue;
       var cmd = buf[s];
