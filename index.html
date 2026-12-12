@@ -161,7 +161,7 @@
       <span>阈值 <b id="lgThr">—</b></span>
       <span>峰值 <b id="lgMax">—</b></span>
       <span id="lgHover">拖动曲线上的圆点可直接调节</span>
-      <span style="color:#8ea0c0">虚细线 = 原始曲线，实线 = 实际生效</span>
+      <span style="color:#8ea0c0">虚细线 = 原始曲线 · 实线 = 实际生效 · 拖拽时按 Shift 更精细</span>
       <span id="lgLive">移动鼠标查看实时工作点</span>
     </div>
     <div class="ctl" style="margin-top:14px">
@@ -974,35 +974,40 @@
     return best;
   }
 
+  var dragStart = null;
+
+  /* Relative drag with a gain: 1px moves the value by `gain` pixels worth, so
+     fine tuning does not need surgical mouse control. Shift = 3x finer. */
   function applyDrag(e) {
+    if (!dragStart) return;
     var g = geom();
     var p = canvasPos(e);
-    var cps = Math.max(0, g.invX(p.x));
-    var f = Math.max(0, g.invY(p.y));
+    var gain = e.shiftKey ? 0.15 : 0.5;
+    var dCps = ((p.x - dragStart.px) * gain / g.w) * g.xMax;
+    var dFac = (-(p.y - dragStart.py) * gain / g.h) * g.yMax;
+    var id = dragStart.id;
 
-    if (dragId.charAt(0) === "a") {
-      var idx = parseInt(dragId.slice(1), 10);
+    if (id === "min") {
+      params.min_factor = Math.round(clamp(dragStart.min + dFac, 100, params.max_factor));
+    } else if (id === "thr") {
+      params.speed_threshold = Math.round(clamp(dragStart.thr + dCps, 100, params.speed_max - 100));
+    } else if (id === "max") {
+      params.speed_max = Math.round(clamp(dragStart.smax + dCps, params.speed_threshold + 100, 65000));
+      params.max_factor = Math.round(clamp(dragStart.max + dFac, params.min_factor, 20000));
+    } else if (id === "jf") {
+      params.jump_from = Math.round(clamp(dragStart.jf + dCps, 100, 60000));
+      if (params.jump_to <= 0) params.jump_to = 1000;
+    } else if (id === "jt") {
+      params.jump_to = Math.round(clamp(dragStart.jt + dFac, 100, 20000));
+    } else if (id.charAt(0) === "a") {
+      var idx = parseInt(id.slice(1), 10);
       var arr = params.anchors;
       var prev = idx > 0 ? arr[idx - 1].speed + 50 : 0;
       var next = idx + 1 < params.anchor_count ? arr[idx + 1].speed - 50 : 65000;
-      arr[idx].speed = Math.round(clamp(cps, prev, Math.max(prev, next)));
-      arr[idx].factor = Math.round(clamp(f, 50, 20000));
-      redraw();
-      dragDirty = true;
+      arr[idx].speed = Math.round(clamp(dragStart.anchor.speed + dCps, prev, Math.max(prev, next)));
+      arr[idx].factor = Math.round(clamp(dragStart.anchor.factor + dFac, 50, 20000));
+    } else {
       return;
-    }
-    if (dragId === "min") {
-      params.min_factor = Math.round(clamp(f, 100, params.max_factor));
-    } else if (dragId === "thr") {
-      params.speed_threshold = Math.round(clamp(cps, 100, params.speed_max - 100));
-    } else if (dragId === "max") {
-      params.speed_max = Math.round(clamp(cps, params.speed_threshold + 100, 65000));
-      params.max_factor = Math.round(clamp(f, params.min_factor, 20000));
-    } else if (dragId === "jf") {
-      params.jump_from = Math.round(clamp(cps, 100, 60000));
-      if (params.jump_to <= params.jump_from) params.jump_to = params.jump_from + 100;
-    } else if (dragId === "jt") {
-      params.jump_to = Math.round(clamp(cps, params.jump_from + 100, 65000));
     }
 
     syncInputs();
@@ -1028,7 +1033,23 @@
     var id = hitHandle(p);
     if (id) {
       dragId = id;
+      dragStart = {
+        id: id,
+        px: p.x,
+        py: p.y,
+        min: params.min_factor,
+        thr: params.speed_threshold,
+        smax: params.speed_max,
+        max: params.max_factor,
+        jf: params.jump_from,
+        jt: params.jump_to,
+        anchor: id.charAt(0) === "a"
+          ? { speed: params.anchors[parseInt(id.slice(1), 10)].speed,
+              factor: params.anchors[parseInt(id.slice(1), 10)].factor }
+          : null
+      };
       canvas.setPointerCapture(e.pointerId);
+      canvas.style.cursor = "grabbing";
       e.preventDefault();
       return;
     }
@@ -1043,6 +1064,8 @@
   canvas.addEventListener("pointerup", function (e) {
     if (!dragId) return;
     dragId = null;
+    dragStart = null;
+    canvas.style.cursor = "crosshair";
     try { canvas.releasePointerCapture(e.pointerId); } catch (err) {}
     commitDrag();
   });
