@@ -18,7 +18,7 @@
     --warn:#ffb454; --err:#ff6b6b;
   }
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-  html{--bg-op:1; --veil-top:.30; --veil-bottom:.46; --card-a:.80}
+  html{--bg-op:1; --veil-top:.30; --veil-bottom:.46; --card-a:.80; --card-blur:11px}
   body{margin:0;background:var(--bg);
        color:var(--text);font:15px/1.55 "Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
        padding-bottom:env(safe-area-inset-bottom);position:relative}
@@ -47,12 +47,13 @@
   .card{background:linear-gradient(180deg,
           rgba(20,27,48,var(--card-a)),
           rgba(27,36,64,var(--card-a)));
-        backdrop-filter:blur(14px) saturate(120%);
-        -webkit-backdrop-filter:blur(14px) saturate(120%);
+        backdrop-filter:blur(var(--card-blur)) saturate(120%);
+        -webkit-backdrop-filter:blur(var(--card-blur)) saturate(120%);
         border:1px solid var(--line);border-radius:16px;padding:14px 15px;
         box-shadow:0 10px 30px rgba(0,0,0,.28);min-width:0}
   .card h2{font-size:11.5px;text-transform:uppercase;letter-spacing:.14em;color:var(--muted);
-           margin:0 0 12px;font-weight:600}
+           margin:0 0 12px;font-weight:600;text-shadow:0 1px 3px rgba(0,0,0,.85)}
+  .card,.card *{text-shadow:0 1px 3px rgba(0,0,0,.65)}
   button{border:1px solid var(--line);background:#202b49;color:var(--text);border-radius:12px;
          padding:13px 16px;font-size:14.5px;cursor:pointer;transition:.15s;font-family:inherit;
          min-height:46px;font-weight:500}
@@ -96,7 +97,7 @@
   .switch input:before{content:"";position:absolute;width:24px;height:24px;border-radius:50%;
     background:#fff;top:3px;left:3px;transition:.2s}
   .switch input:checked:before{left:25px}
-  canvas{width:100%;height:230px;display:block;border-radius:12px;background:rgba(13,20,40,.92);border:1px solid var(--line);
+  canvas{width:100%;height:230px;display:block;border-radius:12px;cursor:crosshair;background:rgba(13,20,40,.92);border:1px solid var(--line);
          touch-action:none}
   @media (min-width:900px){canvas{height:280px}}
   .legend{display:flex;gap:14px;font-size:11.5px;color:var(--muted);margin-top:9px;flex-wrap:wrap}
@@ -113,6 +114,15 @@
        white-space:pre-wrap;margin:0;word-break:break-word}
   .pill{font-size:11.5px;padding:4px 10px;border-radius:20px;border:1px solid var(--line);color:var(--muted)}
   .pill b{color:var(--text);font-variant-numeric:tabular-nums}
+  @media (max-width:899px){
+    #curveCard{position:sticky;top:52px;z-index:4}
+    #curveCard.compact{padding:8px 10px}
+    #curveCard.compact canvas{height:104px}
+    #curveCard.compact .legend,
+    #curveCard.compact .ctl,
+    #curveCard.compact h2{display:none}
+  }
+  .handle-hit{cursor:grab}
   footer{padding:4px 16px 22px;color:var(--muted);font-size:11.5px;max-width:1200px;margin:0 auto}
   a{color:var(--accent)}
   .hidden{display:none !important}
@@ -144,13 +154,13 @@
     </div>
   </section>
 
-  <section class="card">
+  <section class="card" id="curveCard">
     <h2>加速曲线</h2>
     <canvas id="curve"></canvas>
     <div class="legend">
       <span>阈值 <b id="lgThr">—</b></span>
       <span>峰值 <b id="lgMax">—</b></span>
-      <span id="lgHover">拖动曲线可查看实时倍率</span>
+      <span id="lgHover">拖动曲线上的圆点可直接调节</span>
       <span id="lgLive">移动鼠标查看实时工作点</span>
     </div>
     <div class="ctl" style="margin-top:14px">
@@ -256,6 +266,7 @@
   var params = defaultParams();
   var transport = null;
   var hoverCps = null;
+  var fwLayout = 0;
 
   function log(msg) {
     var t = new Date().toTimeString().slice(0, 8);
@@ -380,6 +391,7 @@
       if (smax < 50 || smax > 400000) continue;
       return {
         cmd: cmd,
+        layout: 3,
         status: s > 0 ? buf[s - 1] : 0,
         params: {
           enabled: en === 1,
@@ -421,6 +433,7 @@
       if (smax < 50 || smax > 65000) continue;
       return {
         cmd: cmd,
+        layout: 4,
         status: s > 0 ? buf[s - 1] : 0,
         params: {
           enabled: en === 1,
@@ -479,6 +492,7 @@
       read: async function () {
         var f = await exchange(CMD_GET);
         if (f.status !== 0) throw new Error("读取失败，状态 " + f.status);
+        fwLayout = f.layout || 0;
         return f.params;
       },
       write: async function (p) {
@@ -630,6 +644,9 @@
     await sleep(80);
     await transport.save();
     log("已应用并写入设备（掉电保存）。");
+    if (params.jump_from > 0 && fwLayout && fwLayout < 4) {
+      log("⚠️ 当前固件没有跃迁参数（v" + fwLayout + "），跃迁设置不会生效，请刷 v4 固件。");
+    }
     await sleep(150);
     await doRead();
   }
@@ -681,29 +698,70 @@
 
   /* ---------- canvas ---------- */
   var canvas = el("curve");
-  function redraw() {
-    var dpr = window.devicePixelRatio || 1;
+  var dragId = null;
+  var dragDirty = false;
+
+  function geom() {
     var cssW = canvas.clientWidth || 360;
     var cssH = canvas.clientHeight || 230;
-    if (canvas.width !== Math.round(cssW * dpr) || canvas.height !== Math.round(cssH * dpr)) {
-      canvas.width = Math.round(cssW * dpr);
-      canvas.height = Math.round(cssH * dpr);
+    var padL = 40, padR = 12, padT = 16, padB = 24;
+    var w = cssW - padL - padR, h = cssH - padT - padB;
+    var xMax = Math.max(2000, params.speed_max * 1.3, (params.jump_to || 0) * 1.15);
+    var yMax = Math.max(1500, params.max_factor * 1.2);
+    return {
+      cssW: cssW, cssH: cssH, padL: padL, padR: padR, padT: padT, padB: padB,
+      w: w, h: h, xMax: xMax, yMax: yMax,
+      X: function (c) { return padL + (c / xMax) * w; },
+      Y: function (f) { return padT + h - (f / yMax) * h; },
+      invX: function (px) { return ((px - padL) / w) * xMax; },
+      invY: function (py) { return ((padT + h - py) / h) * yMax; }
+    };
+  }
+
+  function handlesOf(g) {
+    var list = [
+      { id: "min", px: g.X(0), py: g.Y(params.min_factor), color: "#4da3ff" },
+      { id: "thr", px: g.X(params.speed_threshold), py: g.Y(1000), color: "#38d39f" },
+      { id: "max", px: g.X(params.speed_max), py: g.Y(params.max_factor), color: "#38d39f" }
+    ];
+    if (params.jump_from > 0) {
+      list.push({ id: "jf", px: g.X(params.jump_from), py: g.padT + 9, color: "#ffb454" });
+      list.push({ id: "jt", px: g.X(params.jump_to), py: g.padT + 9, color: "#ffb454" });
+    }
+    return list;
+  }
+
+  function drawHandles(ctx, g) {
+    handlesOf(g).forEach(function (hh) {
+      ctx.beginPath();
+      ctx.arc(hh.px, hh.py, 6, 0, Math.PI * 2);
+      ctx.fillStyle = "#0b1020";
+      ctx.fill();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = hh.color;
+      ctx.stroke();
+    });
+  }
+
+  function redraw() {
+    var dpr = window.devicePixelRatio || 1;
+    var g0 = geom();
+    if (canvas.width !== Math.round(g0.cssW * dpr) || canvas.height !== Math.round(g0.cssH * dpr)) {
+      canvas.width = Math.round(g0.cssW * dpr);
+      canvas.height = Math.round(g0.cssH * dpr);
     }
     var ctx = canvas.getContext("2d");
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, cssW, cssH);
+    var g = geom();
+    ctx.clearRect(0, 0, g.cssW, g.cssH);
 
-    var padL = 40, padR = 12, padT = 14, padB = 24;
-    var w = cssW - padL - padR, h = cssH - padT - padB;
-    var xMax = Math.max(2000, params.speed_max * 1.3);
-    var yMax = Math.max(1500, params.max_factor * 1.2);
-    var X = function (cps) { return padL + (cps / xMax) * w; };
-    var Y = function (f) { return padT + h - (f / yMax) * h; };
+    var X = g.X, Y = g.Y, padL = g.padL, padT = g.padT, w = g.w, h = g.h;
+    var xMax = g.xMax, yMax = g.yMax;
 
     ctx.strokeStyle = "rgba(120,140,180,.16)";
     ctx.lineWidth = 1;
     ctx.font = "10px Consolas, monospace";
-    ctx.fillStyle = "#7f8fae";
+    ctx.fillStyle = "#8ea0c0";
     for (var i = 0; i <= 4; i++) {
       var fy = yMax * i / 4, y = Y(fy);
       ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + w, y); ctx.stroke();
@@ -745,29 +803,18 @@
     }
     ctx.stroke();
 
-    if (hoverCps !== null) {
-      var hf = params.enabled ? factorAt(hoverCps, params) : 1000;
-      ctx.strokeStyle = "rgba(255,255,255,.25)";
-      ctx.beginPath(); ctx.moveTo(X(hoverCps), padT); ctx.lineTo(X(hoverCps), padT + h); ctx.stroke();
-      ctx.fillStyle = "#fff";
-      ctx.beginPath(); ctx.arc(X(hoverCps), Y(hf), 3.6, 0, Math.PI * 2); ctx.fill();
-    }
-
     if (params.jump_from > 0 && params.jump_to > params.jump_from) {
       var jx = X(params.jump_from);
       var jTop = Y(Math.min(factorAt(params.jump_to, params), yMax));
       var jBot = Y(Math.min(factorAt(params.jump_from, params), yMax));
-      ctx.strokeStyle = "rgba(255,180,84,.85)";
-      ctx.setLineDash([3, 3]);
-      ctx.beginPath();
-      ctx.moveTo(jx, jBot);
-      ctx.lineTo(jx, jTop);
-      ctx.stroke();
+      ctx.strokeStyle = "rgba(255,180,84,.9)";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath(); ctx.moveTo(jx, jBot); ctx.lineTo(jx, jTop); ctx.stroke();
       ctx.setLineDash([]);
-      ctx.fillStyle = "rgba(255,180,84,.95)";
-      ctx.beginPath();
-      ctx.arc(jx, jTop, 4, 0, Math.PI * 2);
-      ctx.fill();
+      /* shaded band that is skipped */
+      ctx.fillStyle = "rgba(255,180,84,.10)";
+      ctx.fillRect(jx, padT, Math.max(0, X(params.jump_to) - jx), h);
     }
 
     if (liveCps !== null) {
@@ -775,23 +822,126 @@
       var lx = Math.min(X(liveCps), padL + w);
       var ly = Y(Math.min(lf, yMax));
       ctx.fillStyle = "rgba(255,180,84,.95)";
-      ctx.beginPath();
-      ctx.arc(lx, ly, 5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = "rgba(255,180,84,.35)";
-      ctx.lineWidth = 8;
-      ctx.beginPath();
-      ctx.arc(lx, ly, 9, 0, Math.PI * 2);
-      ctx.stroke();
+      ctx.beginPath(); ctx.arc(lx, ly, 4.5, 0, Math.PI * 2); ctx.fill();
       el("lgLive").textContent = Math.round(liveCps) + " cps → " + fmt(lf) + "x";
     } else {
       el("lgLive").textContent = "移动鼠标查看实时工作点";
     }
 
+    drawHandles(ctx, g);
+
     el("lgThr").textContent = params.enabled
       ? fmt(factorAt(applyJump(params.speed_threshold, params), params)) + "x @" + params.speed_threshold : "关闭";
     el("lgMax").textContent = fmt(params.max_factor) + "x";
   }
+
+  /* ---------- drag on the chart ---------- */
+  function canvasPos(e) {
+    var r = canvas.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+
+  function hitHandle(p) {
+    var g = geom();
+    var best = null, bestD = 20;
+    handlesOf(g).forEach(function (hh) {
+      var d = Math.sqrt((p.x - hh.px) * (p.x - hh.px) + (p.y - hh.py) * (p.y - hh.py));
+      if (d < bestD) { bestD = d; best = hh.id; }
+    });
+    return best;
+  }
+
+  function applyDrag(e) {
+    var g = geom();
+    var p = canvasPos(e);
+    var cps = Math.max(0, g.invX(p.x));
+    var f = Math.max(0, g.invY(p.y));
+
+    if (dragId === "min") {
+      params.min_factor = Math.round(clamp(f, 100, params.max_factor));
+    } else if (dragId === "thr") {
+      params.speed_threshold = Math.round(clamp(cps, 100, params.speed_max - 100));
+    } else if (dragId === "max") {
+      params.speed_max = Math.round(clamp(cps, params.speed_threshold + 100, 65000));
+      params.max_factor = Math.round(clamp(f, params.min_factor, 20000));
+    } else if (dragId === "jf") {
+      params.jump_from = Math.round(clamp(cps, 100, 60000));
+      if (params.jump_to <= params.jump_from) params.jump_to = params.jump_from + 100;
+    } else if (dragId === "jt") {
+      params.jump_to = Math.round(clamp(cps, params.jump_from + 100, 65000));
+    }
+
+    syncInputs();
+    redraw();
+    dragDirty = true;
+  }
+
+  function commitDrag() {
+    if (!dragDirty) return;
+    dragDirty = false;
+    if (!transport) { log("已调整（未连接设备，未写入）"); return; }
+    transport.write(params).then(function () {
+      return transport.save();
+    }).then(function () {
+      log("拖拽调整已写入设备");
+    }).catch(function (e) {
+      log("拖拽保存失败：" + (e && e.message ? e.message : e));
+    });
+  }
+
+  canvas.addEventListener("pointerdown", function (e) {
+    var p = canvasPos(e);
+    var id = hitHandle(p);
+    if (id) {
+      dragId = id;
+      canvas.setPointerCapture(e.pointerId);
+      e.preventDefault();
+      return;
+    }
+    showHover(e.clientX);
+  });
+  canvas.addEventListener("pointermove", function (e) {
+    if (dragId) { applyDrag(e); return; }
+    var p = canvasPos(e);
+    canvas.style.cursor = hitHandle(p) ? "grab" : "crosshair";
+    showHover(e.clientX);
+  });
+  canvas.addEventListener("pointerup", function (e) {
+    if (!dragId) return;
+    dragId = null;
+    try { canvas.releasePointerCapture(e.pointerId); } catch (err) {}
+    commitDrag();
+  });
+  canvas.addEventListener("pointercancel", function () { dragId = null; });
+  canvas.addEventListener("pointerleave", function () {
+    if (dragId) return;
+    hoverCps = null;
+    el("lgHover").textContent = "拖动曲线上的圆点可直接调节";
+    redraw();
+  });
+
+  /* ---------- sticky compact chart on phones ---------- */
+  var curveCard = el("curveCard");
+  var scrollQueued = false;
+  function onScroll() {
+    if (scrollQueued) return;
+    scrollQueued = true;
+    requestAnimationFrame(function () {
+      scrollQueued = false;
+      if (window.innerWidth >= 900) {
+        curveCard.classList.remove("compact");
+        return;
+      }
+      var top = curveCard.getBoundingClientRect().top;
+      var want = top <= 52 && window.scrollY > 120;
+      if (want !== curveCard.classList.contains("compact")) {
+        curveCard.classList.toggle("compact", want);
+        redraw();
+      }
+    });
+  }
+  window.addEventListener("scroll", onScroll, { passive: true });
+  window.addEventListener("resize", onScroll);
 
   /* ---------- inputs ---------- */
   function syncInputs() {
@@ -892,7 +1042,7 @@
     var cps = pickCps(clientX);
     if (cps === null) {
       hoverCps = null;
-      el("lgHover").textContent = "拖动曲线可查看实时倍率";
+      el("lgHover").textContent = "拖动曲线上的圆点可直接调节";
     } else {
       hoverCps = cps;
       var f = params.enabled ? factorAt(cps, params) : 1000;
@@ -904,7 +1054,7 @@
   canvas.addEventListener("pointerdown", function (e) { showHover(e.clientX); });
   canvas.addEventListener("pointerleave", function () {
     hoverCps = null;
-    el("lgHover").textContent = "拖动曲线可查看实时倍率";
+    el("lgHover").textContent = "拖动曲线上的圆点可直接调节";
     redraw();
   });
 
@@ -984,10 +1134,11 @@
     var raw = +el("uiOpacity").value;
     var v = raw / 100;
     var root = document.documentElement.style;
-    root.setProperty("--card-a", (0.95 - 0.86 * v).toFixed(2));
-    /* keep text readable: more veil when the cards become see-through */
-    root.setProperty("--veil-top", (0.26 + 0.20 * v).toFixed(2));
-    root.setProperty("--veil-bottom", (0.40 + 0.24 * v).toFixed(2));
+    root.setProperty("--card-a", (0.95 - 0.93 * v).toFixed(2));
+    root.setProperty("--card-blur", (11 - 11 * v).toFixed(0) + "px");
+    /* keep text readable: a bit more veil when the cards become outlines */
+    root.setProperty("--veil-top", (0.26 + 0.12 * v).toFixed(2));
+    root.setProperty("--veil-bottom", (0.40 + 0.14 * v).toFixed(2));
     el("uiOpacityTxt").textContent = raw + "%";
     try { localStorage.setItem("uiOpacity", String(raw)); } catch (e) {}
   }
