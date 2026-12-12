@@ -211,6 +211,12 @@
       <label class="field"><span>跃迁落点 <i>直接跳到这个速度对应的倍率</i></span>
         <div class="inp"><input type="number" id="jumpTo" step="100" min="0" max="65000" value="0"><em>cps</em></div>
       </label>
+      <label class="field"><span>锚点数量 <i>0/1 = 用上面参数；2~8 = 用锚点折线</i></span>
+        <div class="inp"><input type="number" id="anchorCount" step="1" min="0" max="8" value="0"><em>个</em></div>
+      </label>
+    </div>
+    <div class="hint" id="anchorHint" style="margin-top:8px">
+      锚点模式下曲线由这些点决定：<b>直接在曲线上拖动圆点</b>即可调（速度↔左右，倍率↔上下）。
     </div>
 
     <div class="row" style="margin-top:18px">
@@ -256,9 +262,11 @@
   var CH_PARAMS = "4d54554e-0002-4d54-8000-00805f9b34fb";
   var CH_CMD    = "4d54554e-0003-4d54-8000-00805f9b34fb";
   var CH_INFO   = "4d54554e-0004-4d54-8000-00805f9b34fb";
+  var CH_ANCHOR = "4d54554e-0005-4d54-8000-00805f9b34fb";
   var BLE_CMD_SAVE = 1, BLE_CMD_RESET = 2;
 
-  var CMD_GET = 1, CMD_SET = 2, CMD_SAVE = 3, CMD_RESET = 4, CMD_INFO = 5;
+  var CMD_GET = 1, CMD_SET = 2, CMD_SAVE = 3, CMD_RESET = 4, CMD_INFO = 5,
+      CMD_CLEAR_ANCHORS = 6, CMD_SET_ANCHOR = 7;
   var SCALE = 1000;
 
   var el = function (id) { return document.getElementById(id); };
@@ -278,7 +286,7 @@
   function fmt(v) { return (v / 1000).toFixed(2); }
   function defaultParams() {
     return { enabled: true, exponent: 2, min_factor: 1000, max_factor: 2600,
-             speed_threshold: 1200, speed_max: 6000, scale_factor: 1000, cap_factor: 5000, jump_from: 0, jump_to: 0 };
+             speed_threshold: 1200, speed_max: 6000, scale_factor: 1000, cap_factor: 5000, jump_from: 0, jump_to: 0, anchor_count: 0, anchors: [] };
   }
 
   /* ---------- 18 byte wire format: u16 fields + jump (protocol v4) ---------- */
@@ -337,6 +345,11 @@
         chars.params = await withTimeout(svc.getCharacteristic(CH_PARAMS), 5000, "查找参数特征");
         chars.cmd = await withTimeout(svc.getCharacteristic(CH_CMD), 5000, "查找命令特征");
         chars.info = await withTimeout(svc.getCharacteristic(CH_INFO), 5000, "查找信息特征");
+        try {
+          chars.anchor = await withTimeout(svc.getCharacteristic(CH_ANCHOR), 4000, "查找锚点特征");
+        } catch (e) {
+          log("此固件没有锚点特征（需要 v5 固件）");
+        }
       },
       read: async function () {
         var v = await withTimeout(chars.params.readValue(), 6000, "读取");
@@ -344,6 +357,22 @@
       },
       write: async function (p) {
         await withTimeout(chars.params.writeValue(paramsToBytes(p)), 6000, "写入");
+      },
+      setAnchors: async function (list) {
+        var count = Math.min(list.length, 8);
+        if (count < 2) {
+          await withTimeout(chars.anchor.writeValue(new Uint8Array([6, 0, 0, 0, 0, 0])), 6000, "清除锚点");
+          return;
+        }
+        await withTimeout(chars.anchor.writeValue(new Uint8Array([6, 0, 0, 0, 0, 0])), 6000, "清除锚点");
+        for (var i = 0; i < count; i++) {
+          var spd = Math.max(0, Math.min(65535, list[i].speed | 0));
+          var fac = Math.max(0, Math.min(65535, list[i].factor | 0));
+          await withTimeout(chars.anchor.writeValue(new Uint8Array([
+            7, i, spd & 0xff, (spd >> 8) & 0xff, fac & 0xff, (fac >> 8) & 0xff
+          ])), 6000, "写入锚点");
+          await sleep(40);
+        }
       },
       save: async function () {
         await withTimeout(chars.cmd.writeValue(new Uint8Array([BLE_CMD_SAVE])), 6000, "保存");
@@ -504,6 +533,21 @@
           throw new Error("写入未生效（读回与发送不一致）");
         }
       },
+      setAnchors: async function (list) {
+        var count = Math.min(list.length, 8);
+        if (count < 2) {
+          await exchange(CMD_CLEAR_ANCHORS);
+          return;
+        }
+        await exchange(CMD_CLEAR_ANCHORS);
+        for (var i = 0; i < count; i++) {
+          var spd = Math.max(0, Math.min(65535, list[i].speed | 0));
+          var fac = Math.max(0, Math.min(65535, list[i].factor | 0));
+          await exchange(CMD_SET_ANCHOR, new Uint8Array([
+            i, spd & 0xff, (spd >> 8) & 0xff, fac & 0xff, (fac >> 8) & 0xff
+          ]));
+        }
+      },
       save: async function () {
         await exchange(CMD_SAVE);
       },
@@ -640,6 +684,10 @@
   async function doApply() {
     if (!transport) return;
     collectInputs();
+    if (transport.setAnchors) {
+      await transport.setAnchors(params.anchor_count >= 2 ? params.anchors : []);
+      await sleep(60);
+    }
     await transport.write(params);
     await sleep(80);
     await transport.save();
@@ -680,6 +728,27 @@
     if (p.jump_from > 0 && cps >= p.jump_from && cps < p.jump_to) return p.jump_to;
     return cps;
   }
+  function anchorFactor(cps, p) {
+    var a = p.anchors || [];
+    var n = Math.min(p.anchor_count || 0, a.length);
+    if (n < 2) return 1000;
+    if (cps <= a[0].speed) return a[0].factor;
+    if (cps >= a[n - 1].speed) return a[n - 1].factor;
+    for (var i = 0; i + 1 < n; i++) {
+      if (cps >= a[i].speed && cps <= a[i + 1].speed) {
+        var span = a[i + 1].speed - a[i].speed;
+        if (span <= 0) return a[i + 1].factor;
+        return a[i].factor + (a[i + 1].factor - a[i].factor) * (cps - a[i].speed) / span;
+      }
+    }
+    return a[n - 1].factor;
+  }
+
+  function curveFactor(cps, p) {
+    if ((p.anchor_count || 0) >= 2) return anchorFactor(cps, p);
+    return factorAt(cps, p);
+  }
+
   function factorAt(cps, p) {
     var fmin = clamp(p.min_factor, 100, 20000);
     var fmax = clamp(p.max_factor, fmin, 20000);
@@ -719,7 +788,16 @@
   }
 
   function handlesOf(g) {
-    var list = [
+    var list = [];
+    var n = Math.min(params.anchor_count || 0, (params.anchors || []).length);
+    if (n >= 2) {
+      for (var i = 0; i < n; i++) {
+        list.push({ id: "a" + i, px: g.X(params.anchors[i].speed),
+                    py: g.Y(params.anchors[i].factor), color: "#ffd166" });
+      }
+      return list;
+    }
+    list = [
       { id: "min", px: g.X(0), py: g.Y(params.min_factor), color: "#4da3ff" },
       { id: "thr", px: g.X(params.speed_threshold), py: g.Y(1000), color: "#38d39f" },
       { id: "max", px: g.X(params.speed_max), py: g.Y(params.max_factor), color: "#38d39f" }
@@ -797,7 +875,7 @@
     var N = 200;
     for (var k = 0; k <= N; k++) {
       var cps = xMax * k / N;
-      var f = params.enabled ? factorAt(applyJump(cps, params), params) : 1000;
+      var f = params.enabled ? curveFactor(applyJump(cps, params), params) : 1000;
       var px = X(cps), py = Y(f);
       if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
     }
@@ -805,8 +883,8 @@
 
     if (params.jump_from > 0 && params.jump_to > params.jump_from) {
       var jx = X(params.jump_from);
-      var jTop = Y(Math.min(factorAt(params.jump_to, params), yMax));
-      var jBot = Y(Math.min(factorAt(params.jump_from, params), yMax));
+      var jTop = Y(Math.min(curveFactor(params.jump_to, params), yMax));
+      var jBot = Y(Math.min(curveFactor(params.jump_from, params), yMax));
       ctx.strokeStyle = "rgba(255,180,84,.9)";
       ctx.lineWidth = 2;
       ctx.setLineDash([4, 3]);
@@ -818,7 +896,7 @@
     }
 
     if (liveCps !== null) {
-      var lf = params.enabled ? factorAt(applyJump(liveCps, params), params) : 1000;
+      var lf = params.enabled ? curveFactor(applyJump(liveCps, params), params) : 1000;
       var lx = Math.min(X(liveCps), padL + w);
       var ly = Y(Math.min(lf, yMax));
       ctx.fillStyle = "rgba(255,180,84,.95)";
@@ -831,7 +909,7 @@
     drawHandles(ctx, g);
 
     el("lgThr").textContent = params.enabled
-      ? fmt(factorAt(applyJump(params.speed_threshold, params), params)) + "x @" + params.speed_threshold : "关闭";
+      ? fmt(curveFactor(applyJump(params.speed_threshold, params), params)) + "x @" + params.speed_threshold : "关闭";
     el("lgMax").textContent = fmt(params.max_factor) + "x";
   }
 
@@ -857,6 +935,17 @@
     var cps = Math.max(0, g.invX(p.x));
     var f = Math.max(0, g.invY(p.y));
 
+    if (dragId.charAt(0) === "a") {
+      var idx = parseInt(dragId.slice(1), 10);
+      var arr = params.anchors;
+      var prev = idx > 0 ? arr[idx - 1].speed + 50 : 0;
+      var next = idx + 1 < params.anchor_count ? arr[idx + 1].speed - 50 : 65000;
+      arr[idx].speed = Math.round(clamp(cps, prev, Math.max(prev, next)));
+      arr[idx].factor = Math.round(clamp(f, 50, 20000));
+      redraw();
+      dragDirty = true;
+      return;
+    }
     if (dragId === "min") {
       params.min_factor = Math.round(clamp(f, 100, params.max_factor));
     } else if (dragId === "thr") {
@@ -952,6 +1041,13 @@
     el("scaleFactor").value = (params.scale_factor / 1000).toFixed(2);
     el("jumpFrom").value = params.jump_from;
     el("jumpTo").value = params.jump_to;
+    if (el("anchorCount")) el("anchorCount").value = params.anchor_count || 0;
+    if (el("anchorHint")) {
+      var inAnchor = (params.anchor_count || 0) >= 2;
+      el("anchorHint").textContent = inAnchor
+        ? "锚点模式：曲线上有 " + params.anchor_count + " 个黄点，直接拖动调节。"
+        : "锚点模式下曲线由这些点决定：直接在曲线上拖动圆点即可调。";
+    }
     el("speedThreshold").value = params.speed_threshold;
     el("speedMax").value = params.speed_max;
     el("exponent").value = params.exponent;
@@ -976,6 +1072,12 @@
       params.jump_to = 0;
       el("jumpTo").value = 0;
     }
+    var want = Math.round(num("anchorCount", 0));
+    want = clamp(want, 0, 8);
+    if (want === 1) want = 2;
+    if (want !== (params.anchor_count || 0)) {
+      resizeAnchors(want);
+    }
     params.speed_threshold = Math.round(num("speedThreshold", 1200));
     params.speed_max = Math.round(num("speedMax", 6000));
     params.exponent = Math.round(num("exponent", 2));
@@ -988,9 +1090,40 @@
       el("maxFactor").value = (params.max_factor / 1000).toFixed(2);
     }
   }
+  function defaultAnchors(n) {
+    var out = [];
+    var lo = 200, hi = Math.max(2000, params.speed_max || 6000);
+    for (var i = 0; i < n; i++) {
+      var t = n === 1 ? 0 : i / (n - 1);
+      out.push({
+        speed: Math.round(lo + (hi - lo) * t),
+        factor: Math.round((params.min_factor || 1000) +
+                           ((params.max_factor || 2600) - (params.min_factor || 1000)) * t)
+      });
+    }
+    return out;
+  }
+
+  function resizeAnchors(n) {
+    var cur = (params.anchors || []).slice(0, params.anchor_count || 0);
+    if (n <= 0) {
+      params.anchors = [];
+      params.anchor_count = 0;
+    } else if (cur.length >= n) {
+      params.anchors = cur.slice(0, n);
+      params.anchor_count = n;
+    } else {
+      var gen = defaultAnchors(n);
+      for (var i = cur.length; i < n; i++) cur.push(gen[i]);
+      params.anchors = cur;
+      params.anchor_count = n;
+    }
+    redraw();
+  }
+
   function onAnyInput() { collectInputs(); redraw(); }
 
-  ["minFactor", "maxFactor", "capFactor", "scaleFactor", "speedThreshold", "speedMax", "exponent", "jumpFrom", "jumpTo", "enabled"].forEach(function (id) {
+  ["minFactor", "maxFactor", "capFactor", "scaleFactor", "speedThreshold", "speedMax", "exponent", "jumpFrom", "jumpTo", "anchorCount", "enabled"].forEach(function (id) {
     el(id).addEventListener("input", onAnyInput);
     el(id).addEventListener("change", onAnyInput);
   });
@@ -1060,10 +1193,10 @@
 
   /* ---------- presets / import / export ---------- */
   var PRESETS = {
-    balanced:  { enabled: true, min_factor: 1000, max_factor: 2600, speed_threshold: 1200, speed_max: 6000, exponent: 2, cap_factor: 5000, scale_factor: 1000, jump_from: 0, jump_to: 0 },
-    gaming:    { enabled: true, min_factor: 1000, max_factor: 3400, speed_threshold: 900,  speed_max: 5200, exponent: 2, cap_factor: 5000, scale_factor: 1000, jump_from: 0, jump_to: 0 },
-    precision: { enabled: true, min_factor: 700,  max_factor: 1600, speed_threshold: 2000, speed_max: 7000, exponent: 1, cap_factor: 3000, scale_factor: 1000, jump_from: 0, jump_to: 0 },
-    off:       { enabled: false, min_factor: 1000, max_factor: 2000, speed_threshold: 1200, speed_max: 6000, exponent: 2, cap_factor: 0, scale_factor: 1000, jump_from: 0, jump_to: 0 }
+    balanced:  { enabled: true, min_factor: 1000, max_factor: 2600, speed_threshold: 1200, speed_max: 6000, exponent: 2, cap_factor: 5000, scale_factor: 1000, jump_from: 0, jump_to: 0, anchor_count: 0, anchors: [] },
+    gaming:    { enabled: true, min_factor: 1000, max_factor: 3400, speed_threshold: 900,  speed_max: 5200, exponent: 2, cap_factor: 5000, scale_factor: 1000, jump_from: 0, jump_to: 0, anchor_count: 0, anchors: [] },
+    precision: { enabled: true, min_factor: 700,  max_factor: 1600, speed_threshold: 2000, speed_max: 7000, exponent: 1, cap_factor: 3000, scale_factor: 1000, jump_from: 0, jump_to: 0, anchor_count: 0, anchors: [] },
+    off:       { enabled: false, min_factor: 1000, max_factor: 2000, speed_threshold: 1200, speed_max: 6000, exponent: 2, cap_factor: 0, scale_factor: 1000, jump_from: 0, jump_to: 0, anchor_count: 0, anchors: [] }
   };
   Array.prototype.forEach.call(document.querySelectorAll("[data-preset]"), function (btn) {
     btn.addEventListener("click", function () {
@@ -1079,6 +1212,8 @@
       params.scale_factor = p.scale_factor === undefined ? 1000 : p.scale_factor;
       params.jump_from = p.jump_from || 0;
       params.jump_to = p.jump_to || 0;
+      params.anchor_count = 0;
+      params.anchors = [];
       syncInputs();
       redraw();
       log("已载入预设「" + btn.textContent + "」，点「应用并保存」写入鼠标。");
@@ -1116,6 +1251,10 @@
         params.scale_factor = p.scale_factor ? (p.scale_factor | 0) : 1000;
         params.jump_from = p.jump_from | 0;
         params.jump_to = p.jump_to | 0;
+        params.anchor_count = p.anchor_count | 0;
+        params.anchors = (p.anchors || []).map(function (a) {
+          return { speed: a.speed | 0, factor: a.factor | 0 };
+        });
         syncInputs();
         redraw();
         log("配置已导入，点「应用并保存」写入鼠标。");
