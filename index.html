@@ -18,7 +18,7 @@
     --warn:#ffb454; --err:#ff6b6b;
   }
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-  html{--bg-op:.35}
+  html{--bg-op:.45; --veil-top:.50; --veil-bottom:.72; --card-a:.86}
   body{margin:0;background:var(--bg);
        color:var(--text);font:15px/1.55 "Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
        padding-bottom:env(safe-area-inset-bottom);position:relative}
@@ -28,7 +28,9 @@
        opacity:var(--bg-op);transition:opacity .12s linear}
   /* readability veil on top of the picture */
   body::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
-       background:linear-gradient(180deg,rgba(11,16,32,.55),rgba(11,16,32,.82))}
+       background:linear-gradient(180deg,
+                  rgba(11,16,32,var(--veil-top)),
+                  rgba(11,16,32,var(--veil-bottom)))}
   header{display:flex;align-items:center;gap:12px;padding:14px 16px 10px;position:sticky;top:0;z-index:5;
          background:rgba(11,16,32,.72);backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
   .brand{font-size:16px;font-weight:650;letter-spacing:.2px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -42,8 +44,11 @@
     main{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);padding:16px}
     .span2{grid-column:1 / -1}
   }
-  .card{background:linear-gradient(180deg,rgba(20,27,48,.90),rgba(27,36,64,.90));
-        backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
+  .card{background:linear-gradient(180deg,
+          rgba(20,27,48,var(--card-a)),
+          rgba(27,36,64,var(--card-a)));
+        backdrop-filter:blur(14px) saturate(120%);
+        -webkit-backdrop-filter:blur(14px) saturate(120%);
         border:1px solid var(--line);border-radius:16px;padding:14px 15px;
         box-shadow:0 10px 30px rgba(0,0,0,.28);min-width:0}
   .card h2{font-size:11.5px;text-transform:uppercase;letter-spacing:.14em;color:var(--muted);
@@ -70,7 +75,7 @@
   .fields{display:grid;grid-template-columns:1fr 1fr;gap:10px}
   @media (max-width:560px){.fields{grid-template-columns:1fr}}
   .field{display:flex;align-items:center;justify-content:space-between;gap:10px;
-         background:#0f1730;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+         background:rgba(15,23,48,.82);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
   .field>span{font-size:13px;font-weight:600;min-width:0}
   .field>span i{display:block;font-style:normal;font-size:11px;color:var(--muted);font-weight:400;margin-top:2px}
   .inp{display:flex;align-items:center;gap:5px;flex:0 0 auto}
@@ -91,13 +96,13 @@
   .switch input:before{content:"";position:absolute;width:24px;height:24px;border-radius:50%;
     background:#fff;top:3px;left:3px;transition:.2s}
   .switch input:checked:before{left:25px}
-  canvas{width:100%;height:230px;display:block;border-radius:12px;background:#0d1428;border:1px solid var(--line);
+  canvas{width:100%;height:230px;display:block;border-radius:12px;background:rgba(13,20,40,.92);border:1px solid var(--line);
          touch-action:none}
   @media (min-width:900px){canvas{height:280px}}
   .legend{display:flex;gap:14px;font-size:11.5px;color:var(--muted);margin-top:9px;flex-wrap:wrap}
   .legend b{color:var(--text);font-variant-numeric:tabular-nums}
   .bgrow{display:flex;align-items:center;gap:10px;margin:0 0 12px;
-         background:rgba(15,23,48,.72);border:1px solid var(--line);border-radius:10px;padding:8px 12px}
+         background:rgba(15,23,48,.60);border:1px solid var(--line);border-radius:10px;padding:8px 12px}
   .bgrow>span{font-size:12.5px;color:var(--muted);white-space:nowrap}
   .bgrow input[type=range]{flex:1;height:26px}
   .bgrow b{font-size:12.5px;color:var(--accent);min-width:38px;text-align:right;font-variant-numeric:tabular-nums}
@@ -878,10 +883,16 @@
   /* ---------- wiring ---------- */
   /* background opacity control (visual only, remembered locally) */
   function applyBgOpacity() {
-    var v = +el("bgOpacity").value;
-    document.documentElement.style.setProperty("--bg-op", (v / 100).toFixed(2));
-    el("bgOpacityTxt").textContent = v + "%";
-    try { localStorage.setItem("bgOpacity", String(v)); } catch (e) {}
+    var raw = +el("bgOpacity").value;
+    var v = raw / 100;
+    var root = document.documentElement.style;
+    root.setProperty("--bg-op", v.toFixed(2));
+    /* the more picture you want, the less veil and the more translucent cards */
+    root.setProperty("--veil-top", (0.62 - 0.55 * v).toFixed(2));
+    root.setProperty("--veil-bottom", (0.80 - 0.62 * v).toFixed(2));
+    root.setProperty("--card-a", (0.94 - 0.34 * v).toFixed(2));
+    el("bgOpacityTxt").textContent = raw + "%";
+    try { localStorage.setItem("bgOpacity", String(raw)); } catch (e) {}
   }
   try {
     var savedOp = localStorage.getItem("bgOpacity");
