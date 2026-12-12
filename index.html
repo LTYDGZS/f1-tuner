@@ -434,7 +434,21 @@
       var list = await navigator.hid.requestDevice(options);
       if (!list || !list.length) { log("没有选中设备。点「显示全部 HID」再试一次。"); return; }
       var dev = list[0];
+
+      var cols = (dev.collections || []).map(function (c) {
+        return "0x" + c.usagePage.toString(16) + "/0x" + c.usage.toString(16);
+      });
+      log("选中: " + (dev.productName || "(无名)") + " | 集合: " + (cols.join(", ") || "无"));
+
+      var hasVendor = (dev.collections || []).some(function (c) { return c.usagePage === 0xFF00; });
+      if (!hasVendor) {
+        log("⚠️ 这个条目没有厂商自定义集合（0xFF00），不可能有 report 4。");
+        log("⚠️ 请重新点「USB 连接」，选同一个鼠标里带 0xFF00 的那个条目。");
+        return;
+      }
+
       if (!dev.opened) await dev.open();
+      log("设备已打开，开始读取…");
       dev.addEventListener("disconnect", function () {
         transport = null;
         setConnected(false, "USB 已断开");
